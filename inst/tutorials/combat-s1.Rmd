@@ -72,7 +72,7 @@ for(k in 1:6) {
 legend("topleft",paste("Component",1:6),col=colors,pch=1:6,lty=1,bty="n",ncol=2)
 ```
 
-R² is ordinary centered R² across the seven depth means. These are in-sample diagnostics, not validation on new donors. The paired-count `scscale_spike_fit()` also defaults to affine component calibration. Set `q_through_origin=TRUE` only when a zero-intercept assumption is intended. Paired-count fits do not automatically reproduce this example's fixed feature panel, all-RNA normalization or NumPy thinning draws.
+R² is ordinary centered R² across the seven depth means. These are in-sample diagnostics, not validation on new donors. Use `through_origin=TRUE` in `scscale_spike_calibrate()` only when a zero-intercept assumption is intended.
 
 ## Empirical versus spike scaling curves
 

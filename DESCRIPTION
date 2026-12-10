@@ -1,6 +1,6 @@
 Package: scScale
 Title: Single-Cell Scaling Law Utilities
-Version: 0.0.6
+Version: 0.1.0
 Authors@R:
     c(person("Jingyuan", "Hu", role = c("aut", "cre"), email = "jingyuanhu@example.com"),
       person("Sijia", "Zhu", role = "aut"))
@@ -19,8 +19,5 @@ Depends:
     Matrix
 LazyData: true
 LazyDataCompression: xz
-Suggests:
-    irlba,
-    SeuratObject
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.2

@@ -1,10 +1,6 @@
-# Fresh object-style interface for the scaling-law Gaussian spike fit.
-
 scscale_fit <- function(
   x,
   input = c("counts", "normalized", "representation", "eigenvalues"),
-  target = NULL,
-  target_fit = NULL,
   n = NULL,
   p = NULL,
   target_depth = 1e4,
@@ -26,17 +22,8 @@ scscale_fit <- function(
   mp_central_quantiles = c(0.10, 0.70),
   r = NULL,
   force_spikes = FALSE,
-  fit_umi = input[1] == "counts",
-  sampling_rates = c(0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.00),
-  U_grid = NULL,
-  umi_linear_intercept = NULL,
-  umi_linear_slope = NULL,
-  umi_reference_U = NULL,
-  umi_clamp_rate = TRUE,
-  umi_seed = 1,
-  umi_replicates = 1,
-  store_matrix = FALSE,
-  use_irlba = TRUE
+  fit_umi = FALSE,
+  store_matrix = FALSE
 ) {
   input <- match.arg(input)
   count_transform <- match.arg(count_transform)
@@ -100,59 +87,9 @@ scscale_fit <- function(
     object$matrix <- prepared$matrix
   }
 
-  if (!is.null(target)) {
-    object$target <- scscale_target_mi(prepared$matrix, target, r = object$r, use_irlba = use_irlba)
-  }
-
-  if (!is.null(target_fit)) {
-    object$mi <- scscale_mi(object, target_fit, r = object$r)
-    object$theory_mi <- object$mi
-    object$I_infinity <- object$mi$I_infinity
-  }
-
   class(object) <- "scscale_fit"
-
-  if (isTRUE(fit_umi)) {
-    if (input != "counts") {
-      stop("fit_umi = TRUE requires input = 'counts'.", call. = FALSE)
-    }
-    if (!is.null(umi_linear_intercept) || !is.null(umi_linear_slope)) {
-      if (is.null(umi_linear_intercept) || is.null(umi_linear_slope)) {
-        stop("Provide both umi_linear_intercept and umi_linear_slope.", call. = FALSE)
-      }
-      object$umi_scaling <- scscale_linear_umi_scaling(
-        object,
-        U_grid = U_grid,
-        sampling_rates = sampling_rates,
-        reference_U = umi_reference_U,
-        intercept = umi_linear_intercept,
-        slope = umi_linear_slope,
-        r = object$r,
-        theta_Y = if (is.null(target_fit)) NULL else target_fit$theta_X,
-        clamp_rate = umi_clamp_rate
-      )
-    } else {
-      object$umi_scaling <- scscale_umi_scaling_legacy(
-        x,
-        U_grid = U_grid,
-        sampling_rates = sampling_rates,
-        r = object$r,
-        target_depth = target_depth,
-        count_transform = count_transform,
-        center = center,
-        scale = scale,
-        n_features = n_features,
-        min_cells = min_cells,
-        seed = umi_seed,
-        n_replicates = umi_replicates,
-        theta_Y = if (is.null(target_fit)) NULL else target_fit$theta_X,
-        reference_fit = object,
-        empirical = FALSE,
-        use_irlba = use_irlba,
-        mp_max_iter = mp_max_iter,
-        mp_grid_n = mp_grid_n
-      )
-    }
+  if (!identical(fit_umi, FALSE)) {
+    stop("Use scscale_spike_calibrate() for component-depth calibration.", call. = FALSE)
   }
 
   object
@@ -781,177 +718,6 @@ scscale_theta_infinity <- function(q) {
   pmin(pmax(theta, 0), 1 - 1e-12)
 }
 
-scscale_target_mi <- function(x, target, r = NULL, eps = 1e-12, use_irlba = TRUE) {
-  r_use <- r %||% min(10L, ncol(x) - 1L, nrow(x) - 1L)
-  empirical_mi(x, target, r = r_use, eps = eps, use_irlba = use_irlba)
-}
-
-scscale_mi <- function(
-  fit,
-  target_fit,
-  n_grid = NULL,
-  U_grid = NULL,
-  sampling_rates = NULL,
-  combine = TRUE,
-  empirical = TRUE,
-  store_empirical_subspaces = FALSE,
-  use_irlba = TRUE,
-  r = NULL,
-  P = NULL,
-  eps = 1e-12
-) {
-  if (!inherits(fit, "scscale_fit") || !inherits(target_fit, "scscale_fit")) {
-    stop("fit and target_fit must be scscale_fit objects.", call. = FALSE)
-  }
-
-  if (is.null(P)) {
-    r_use <- r %||% min(length(fit$theta_X), length(target_fit$theta_X))
-    r_X_use <- min(r_use, nrow(fit$spikes))
-    r_Y_use <- min(r_use, nrow(target_fit$spikes))
-  } else {
-    P <- as_dense_matrix(P)
-    r_X_use <- min(nrow(P), length(fit$theta_X), nrow(fit$spikes))
-    r_Y_use <- min(ncol(P), length(target_fit$theta_X), nrow(target_fit$spikes))
-    if (!is.null(r)) {
-      r_X_use <- min(r_X_use, as.integer(r))
-      r_Y_use <- min(r_Y_use, as.integer(r))
-    }
-  }
-  if (r_X_use < 1L || r_Y_use < 1L) {
-    stop("No shared spike/subspace dimensions are available for MI.", call. = FALSE)
-  }
-  theta_X <- fit$theta_X[seq_len(r_X_use)]
-  theta_Y <- target_fit$theta_X[seq_len(r_Y_use)]
-  theta_X_infinity <- fit$theta_infinity[seq_len(r_X_use)]
-  theta_Y_infinity <- target_fit$theta_infinity[seq_len(r_Y_use)]
-
-  base_details <- scscale_low_rank_mi(theta_X, theta_Y, P = P, eps = eps)
-  base <- base_details$mi
-  theta_double <- base_details$gamma
-  infinite_details <- scscale_low_rank_mi(
-    theta_X_infinity,
-    theta_Y_infinity,
-    P = P,
-    eps = eps
-  )
-  infinite <- infinite_details$mi
-  theta_double_infinity <- infinite_details$gamma
-
-  out <- list(
-    I = base,
-    I_theory = base,
-    mi = base,
-    I_infinity = infinite,
-    theta_X = theta_X,
-    theta_Y = theta_Y,
-    theta_X_infinity = theta_X_infinity,
-    theta_Y_infinity = theta_Y_infinity,
-    r = min(r_X_use, r_Y_use),
-    r_X = r_X_use,
-    r_Y = r_Y_use,
-    intermediate = list(
-      q_X = fit$spikes$q_X[seq_len(r_X_use)],
-      q_Y = target_fit$spikes$q_X[seq_len(r_Y_use)],
-      theta_double = theta_double,
-      theta_double_infinity = theta_double_infinity,
-      sigma = base_details$sigma,
-      sigma_infinity = infinite_details$sigma,
-      P = if (is.null(P)) NULL else base_details$P,
-      c_X = fit$c_X,
-      c_Y = target_fit$c_X,
-      lambda_plus_X = fit$bulk$lambda_plus,
-      lambda_plus_Y = target_fit$bulk$lambda_plus,
-      tau2_X = fit$bulk$tau2,
-      tau2_Y = target_fit$bulk$tau2
-    )
-  )
-
-  if (isTRUE(empirical)) {
-    has_matrices <- !is.null(fit$matrix) && !is.null(target_fit$matrix)
-    if (has_matrices) {
-      z_X <- right_singular_vectors(fit$matrix, r = r_X_use, use_irlba = use_irlba)
-      z_Y <- if (inherits(target_fit, "scscale_subspace_fit") && !is.null(target_fit$z)) {
-        target_fit$z[, seq_len(min(r_Y_use, ncol(target_fit$z))), drop = FALSE]
-      } else {
-        right_singular_vectors(target_fit$matrix, r = r_Y_use, use_irlba = use_irlba)
-      }
-      empirical_overlap <- subspace_overlap_mi(z_X, z_Y, eps = eps)
-      out$I_empirical <- empirical_overlap$mi
-      out$empirical <- list(
-        available = TRUE,
-        I_empirical = empirical_overlap$mi,
-        mi = empirical_overlap$mi,
-        gamma = empirical_overlap$gamma,
-        r_eff = empirical_overlap$r_eff
-      )
-      if (isTRUE(store_empirical_subspaces)) {
-        out$empirical$z_X <- z_X
-        out$empirical$z_Y <- z_Y
-      }
-    } else {
-      out$I_empirical <- NA_real_
-      out$empirical <- list(
-        available = FALSE,
-        I_empirical = NA_real_,
-        mi = NA_real_,
-        gamma = numeric(0),
-        r_eff = 0L,
-        reason = "Empirical MI requires both fit objects to contain stored normalized matrices. Refit with store_matrix = TRUE."
-      )
-    }
-  }
-
-  if (!is.null(n_grid)) {
-    out$cell_scaling <- stats::aggregate(
-      I_theory ~ n + c_X,
-      data = scscale_cell_scaling_legacy(
-        fit$spikes$q_X[seq_len(r_X_use)],
-        p = fit$p,
-        n_grid = n_grid,
-        theta_Y = theta_Y,
-        P = P,
-        eps = eps
-      ),
-      FUN = unique
-    )
-  }
-
-  umi <- fit$umi_scaling
-  if (!is.null(U_grid) || !is.null(sampling_rates)) {
-    if (is.null(umi)) {
-      stop("fit does not contain UMI scaling. Refit with fit_umi = TRUE or call scscale_umi_scaling().", call. = FALSE)
-    }
-    if (!is.null(sampling_rates)) {
-      umi_rows <- umi$scaling[umi$scaling$sampling_rate %in% sampling_rates, , drop = FALSE]
-    } else {
-      umi_rows <- umi$scaling[umi$scaling$U %in% U_grid, , drop = FALSE]
-    }
-    umi_summary <- unique(umi_rows[, c("sampling_rate", "U", "I_theory", "I_infinity")])
-    out$umi_scaling <- umi_summary
-
-    if (isTRUE(combine) && !is.null(n_grid) && nrow(umi_rows)) {
-      rate_values <- sort(unique(umi_rows$sampling_rate))
-      combined <- do.call(rbind, lapply(rate_values, function(rate) {
-        rate_rows <- umi_rows[umi_rows$sampling_rate == rate, , drop = FALSE]
-        q_df <- unique(rate_rows[, c("rank", "q_X")])
-        q_df <- q_df[order(q_df$rank), , drop = FALSE]
-        q_X <- q_df$q_X[seq_len(min(r_X_use, nrow(q_df)))]
-        curve <- stats::aggregate(
-          I_theory ~ n + c_X,
-          data = scscale_cell_scaling_legacy(q_X, p = fit$p, n_grid = n_grid, theta_Y = theta_Y, P = P, eps = eps),
-          FUN = unique
-        )
-        curve$sampling_rate <- rate
-        curve
-      }))
-      out$grid <- combined
-    }
-  }
-
-  class(out) <- "scscale_mi"
-  out
-}
-
 print.scscale_fit <- function(x, ...) {
   cat("scscale_fit\n")
   cat("  input: ", x$input, "\n", sep = "")
@@ -964,3 +730,4 @@ print.scscale_fit <- function(x, ...) {
   if (!is.null(x$target)) cat("  target MI: ", signif(x$target$mi, 4), "\n", sep = "")
   invisible(x)
 }
+

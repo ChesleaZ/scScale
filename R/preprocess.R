@@ -1,23 +1,6 @@
-# Minimal single-cell preprocessing used before spectral analysis.
-
-counts_matrix <- function(x, assay = NULL, layer = "counts", slot = "counts") {
-  if (inherits(x, "Seurat")) {
-    if (!requireNamespace("SeuratObject", quietly = TRUE)) {
-      stop("SeuratObject is required to extract counts from a Seurat object.", call. = FALSE)
-    }
-    if (is.null(assay)) assay <- SeuratObject::DefaultAssay(x)
-    return(SeuratObject::GetAssayData(x, assay = assay, layer = layer))
-  }
-
-  if (inherits(x, "Assay") || inherits(x, "Assay5")) {
-    if (!requireNamespace("SeuratObject", quietly = TRUE)) {
-      stop("SeuratObject is required to extract counts from a Seurat assay.", call. = FALSE)
-    }
-    return(SeuratObject::GetAssayData(x, layer = layer))
-  }
-
+counts_matrix <- function(x) {
   if (is.matrix(x) || inherits(x, "Matrix")) return(x)
-  stop("x must be an eigenvalue vector, counts matrix, sparse Matrix, or Seurat object.", call. = FALSE)
+  stop("x must be a numeric matrix or sparse Matrix.", call. = FALSE)
 }
 
 select_hvgs <- function(counts, n_features = 2000, min_cells = 10) {
@@ -53,8 +36,3 @@ pearson_residuals <- function(counts, clip = 10, pseudo_count = 1e-4) {
   residual
 }
 
-scaled_log1p <- function(counts) {
-  X <- scscale_normalize_counts(counts, count_transform = "log1p_cpm", center = TRUE, scale = FALSE)
-  X[!is.finite(X)] <- 0
-  X
-}

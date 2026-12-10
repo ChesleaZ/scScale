@@ -1,34 +1,29 @@
-# Independent one-axis empirical fits. No parameters are transferred between axes.
 scscale_r_squared <- function(y, fitted) {
   sst <- sum((y - mean(y))^2)
   tolerance <- 1e-12 * length(y) * max(1, max(abs(y)))^2
   if (sst <= tolerance) NA_real_ else 1 - sum((y - fitted)^2) / sst
 }
 
-scscale_empirical_fit <- function(data, axis = c("umi", "cell", "batch"),
+scscale_empirical_fit <- function(data, axis = c("umi", "cell"),
   x_col = NULL, mi_col = "I_empirical", level_col = NULL,
   d = NULL, n_reference = NULL, weighting = NULL,
   n_starts = NULL, seed = 1, B_bounds = c(1e-12, 1e12), ...) {
   axis <- match.arg(axis)
-  if (is.null(x_col)) x_col <- switch(axis, umi = "U", cell = "n", batch = "B")
+  if (is.null(x_col)) x_col <- if (axis == "umi") "U" else "n"
   data <- as.data.frame(data)
   required <- c(x_col, mi_col, level_col)
   if (!all(required %in% names(data))) stop("Missing input columns.", call. = FALSE)
   x <- data[[x_col]]; y <- data[[mi_col]]
   if (!is.numeric(x) || !is.numeric(y) || !length(x) ||
       any(!is.finite(x)) || any(!is.finite(y)) ||
-      any(x < if (axis == "umi") 0 else if (axis == "batch") 1 else .Machine$double.xmin))
+      any(x < if (axis == "umi") 0 else .Machine$double.xmin))
     stop("Supply finite numeric observations and valid axis values.", call. = FALSE)
   if (!is.null(level_col) && anyNA(data[[level_col]])) stop("Missing level labels.", call. = FALSE)
-  if (is.null(weighting)) weighting <- if (axis == "batch") "replicate" else "inverse_variance"
-  weighting <- match.arg(weighting, c("inverse_variance", "equal", "replicate"))
+  if (is.null(weighting)) weighting <- "inverse_variance"
+  weighting <- match.arg(weighting, c("inverse_variance", "equal"))
   levels <- sort(unique(x))
   minimum <- if (axis == "umi") 5L else 3L
   if (length(levels) < minimum) stop("Too few distinct axis levels.", call. = FALSE)
-  if (axis == "batch" && weighting != "replicate")
-    stop("Batch fits use replicate observations; set weighting = 'replicate'.", call. = FALSE)
-  if (axis != "batch" && weighting == "replicate")
-    stop("UMI and cell fits use level means.", call. = FALSE)
   calibration <- do.call(rbind, lapply(levels, function(v) {
     yy <- y[x == v]
     data.frame(x = v, I_mean = mean(yy), I_variance = if (length(yy) > 1) stats::var(yy)/length(yy) else NA_real_, n_replicates = length(yy))
@@ -51,13 +46,6 @@ scscale_empirical_fit <- function(data, axis = c("umi", "cell", "batch"),
     diagnostics <- list(convergence = engine$optimization$convergence,
       asymptote_boundary = engine$I_infinity_boundary,
       asymptote_identified = engine$I_infinity_identified)
-  } else if (axis == "batch") {
-    if (is.null(n_starts)) n_starts <- 24L
-    engine <- scscale_fit_empirical_batch_law(data, B_col = x_col, mi_col = mi_col,
-      n = n_reference, n_starts = n_starts, ...)
-    coefficients <- engine$coefficients
-    used <- "replicate"
-    diagnostics <- c(list(convergence = engine$convergence), engine$identifiability)
   } else {
     if (length(list(...))) stop("Unused arguments for cell fitting.", call. = FALSE)
     if (length(B_bounds) != 2L || any(!is.finite(B_bounds)) || B_bounds[1] <= 0 || B_bounds[2] <= B_bounds[1])
@@ -100,34 +88,26 @@ scscale_empirical_fit <- function(data, axis = c("umi", "cell", "batch"),
   out$metrics <- data.frame(r_squared = scscale_r_squared(scoring$I_mean,scoring$I_fitted),
     rmse = sqrt(mean((scoring$I_mean-scoring$I_fitted)^2)), n_levels = nrow(scoring),
     replicate_r_squared = scscale_r_squared(y,stats::predict(out,x)),
-    weighted_rss = if (axis == "batch") engine$objective else sum(calibration$weight*calibration$residual^2))
+    weighted_rss = sum(calibration$weight*calibration$residual^2))
   out
 }
 
 predict.scscale_empirical_fit <- function(object, newdata, ...) {
   x <- if (is.data.frame(newdata)) newdata[[object$x_col]] else newdata
   if (!is.numeric(x) || !length(x) || any(!is.finite(x)) ||
-      any(x < if (object$axis == "umi") 0 else if (object$axis == "batch") 1 else .Machine$double.xmin))
+      any(x < if (object$axis == "umi") 0 else .Machine$double.xmin))
     stop("Supply valid numeric prediction values or the fitted axis column.", call. = FALSE)
   cf <- as.list(object$coefficients)
   unname(switch(object$axis,
     umi = do.call(scscale_effective_mi, c(list(n=object$n_reference,U=x,d=object$d),cf)),
-    cell = cf$I_infinity-cf$C*log1p(cf$B/x),
-    batch = cf$I_B1-cf$C_B*log1p(cf$A_B*(x-1)/object$n_reference)))
+    cell = cf$I_infinity-cf$C*log1p(cf$B/x)))
 }
+
 coef.scscale_empirical_fit <- function(object, ...) object$coefficients
+
 print.scscale_empirical_fit <- function(x, ...) {
   cat("Independent", x$axis, "empirical scScale fit\n")
   print(x$coefficients); print(x$metrics)
   invisible(x)
 }
 
-scscale_batch_center <- function(x, batch) {
-  x <- as.matrix(x)
-  if (!is.numeric(x) || length(dim(x)) != 2L || !nrow(x) || !ncol(x) ||
-      any(!is.finite(x)) || length(batch) != ncol(x) || anyNA(batch))
-    stop("x must be a finite features-by-cells matrix with one batch label per cell.", call. = FALSE)
-  for (indices in split(seq_len(ncol(x)), as.character(batch)))
-    x[,indices] <- sweep(x[,indices,drop=FALSE],1L,rowMeans(x[,indices,drop=FALSE]),"-")
-  x
-}

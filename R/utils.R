@@ -5,3 +5,4 @@
 clean_eigenvalues <- function(eigenvalues) {
   sort(eigenvalues[is.finite(eigenvalues) & eigenvalues > 0], decreasing = TRUE)
 }
+

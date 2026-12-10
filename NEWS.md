@@ -1,3 +1,11 @@
+# scScale 0.1.0
+
+- Keep the five functions used by the current tutorial as the public API.
+- Remove unused joint/sequential interfaces, batch fitting and correction APIs, historical tutorials, old datasets, and their documentation.
+- Retain required MP, BBP, preprocessing, optimization and prediction calculations internally.
+- Spectral fitting no longer attaches legacy target or UMI analyses. Component calibration is separate.
+- This is a breaking API cleanup; use the current tutorial for supported workflows.
+
 # scScale 0.0.6
 
 - Add matched COMBAT empirical-versus-spike plots for separate cell and UMI axes.

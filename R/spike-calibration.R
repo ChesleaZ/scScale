@@ -1,4 +1,3 @@
-# Fit the Figure S1 fixed-reference component calibration from saved measurements.
 scscale_spike_calibrate <- function(calibration, level_col = "fraction",
   through_origin = FALSE) {
   required <- c("component", "U", "q_X", level_col)
@@ -17,3 +16,4 @@ scscale_spike_calibrate <- function(calibration, level_col = "fraction",
   out <- do.call(rbind,rows); rownames(out) <- NULL
   out[order(out$component),]
 }
+

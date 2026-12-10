@@ -3,9 +3,9 @@
 \alias{predict.scscale_empirical_fit}
 \alias{coef.scscale_empirical_fit}
 \alias{print.scscale_empirical_fit}
-\title{Fit an Independent Empirical Scaling Law}
+\title{Fit an Independent UMI or Cell-Number Law}
 \usage{
-scscale_empirical_fit(data, axis = c("umi", "cell", "batch"),
+scscale_empirical_fit(data, axis = c("umi", "cell"),
   x_col = NULL, mi_col = "I_empirical", level_col = NULL,
   d = NULL, n_reference = NULL, weighting = NULL,
   n_starts = NULL, seed = 1, B_bounds = c(1e-12, 1e12), ...)
@@ -13,27 +13,25 @@ scscale_empirical_fit(data, axis = c("umi", "cell", "batch"),
 \method{coef}{scscale_empirical_fit}(object, ...)
 \method{print}{scscale_empirical_fit}(x, ...)
 }
+\description{Fit each axis independently to observed information scores. No coefficients are transferred between axes.}
 \arguments{
-\item{data}{Observations for one method-target pair, with other experimental axes fixed.}
-\item{axis}{The independently fitted design axis.}
-\item{x_col, mi_col}{Axis and information columns; the axis defaults to U, n, or B.}
-\item{level_col}{Optional planned-level column for scoring only, e.g. rho.}
-\item{d}{Fixed representation dimension for the UMI model.}
-\item{n_reference}{Fixed cell count for UMI or batch fitting.}
-\item{weighting}{UMI/cell: inverse_variance or equal; batch: replicate.}
-\item{n_starts}{Default 30 for UMI and 24 for batch.}
-\item{seed}{UMI optimizer seed.}
-\item{B_bounds}{Positive bounds for the independent cell shape parameter.}
-\item{object, x}{A fitted object.}
-\item{newdata}{Numeric axis values or a data frame with the original axis column.}
-\item{...}{UMI or batch optimizer options, e.g. control; unused by prediction.}
+\item{data}{Observations for one method-target pair, with other design variables fixed.}
+\item{axis}{UMI depth or cell number.}
+\item{x_col, mi_col}{Axis and information columns. The axis defaults to U or n.}
+\item{level_col}{Optional grouping for goodness-of-fit scoring, such as planned thinning rate. It does not change fitting groups.}
+\item{d, n_reference}{Fixed feature dimension and cell count for the UMI model.}
+\item{weighting}{inverse_variance (default) or equal. Missing level variances cause equal-weight fitting.}
+\item{n_starts, seed}{UMI optimizer starts (default 30) and seed.}
+\item{B_bounds}{Positive bounds for the cell-law shape parameter.}
+\item{object, x}{A fitted empirical model.}
+\item{newdata}{Numeric axis values or a data frame containing the fitted axis column.}
+\item{...}{UMI optimizer controls, such as control = list(maxit = 10000).}
 }
-\description{Fits UMI, cell or batch information curves without transferring parameters between axes.}
-\details{The cell law is I_infinity - C log(1+B/n). The batch law is I_B1 - C_B log(1+A_B(B-1)/n_reference). UMI retains the five-parameter effective recoverability law and smooth signal floor. UMI/cell use level means and inverse mean-variance weights with a floor of 0.05 times the median positive variance, or equal weights when unavailable. Batch uses all replicates. R squared is centered, unweighted, and computed over level means; constant outcomes yield NA. Diagnostics report optimizer and shape-boundary information; high R squared does not establish parameter identifiability.}
-\value{An object with coefficients, calibration, scoring, metrics, diagnostics and underlying engine.}
+\details{The cell law is I_infinity - C log(1+B/n). The UMI law uses effective recoverability with a smooth signal floor. Fits use level means. Diagnostics retain parameter-boundary information; accurate curves can have weakly identified coefficients. R squared is centered and calculated across level means.}
+\value{Coefficients, calibration observations, diagnostics and metrics. Use \code{predict()} for a curve and \code{coef()} for parameters.}
 \examples{
-z <- data.frame(n = c(100, 200, 500, 1000, 2000))
+z <- data.frame(n = c(250, 500, 1000, 2000, 4000))
 z$I_empirical <- 3 - 0.7 * log1p(150/z$n)
 f <- scscale_empirical_fit(z, "cell")
-predict(f, c(300, 1500))
+predict(f, c(500, 1500))
 }
