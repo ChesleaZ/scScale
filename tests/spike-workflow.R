@@ -111,3 +111,9 @@ stopifnot(
   isTRUE(all.equal(state_full_depth$I_infinity, expected_I_infinity)),
   is.null(state_50$d2_X)
 )
+
+# Affine calibration must propagate to predictions, not just stored coefficients.
+affine <- fit
+affine$x$parameters$q_intercept_a <- 1
+state_affine <- spike_state(affine,n=100,sampling_rate=.5)
+stopifnot(isTRUE(all.equal(state_affine$q_X,4)),state_affine$I_theory>state_100$I_theory)

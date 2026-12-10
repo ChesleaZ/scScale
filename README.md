@@ -24,6 +24,8 @@ Expected ordinary, centered R² for the first six affine component fits:
 The plotted quantity is fixed-reference **q**, not the covariance eigenvalue d.
 The bundled data contain the complete spectra and replicate component-calibration measurements, not raw expression counts. These inputs reproduce the RMT fitting step offline. The raw-data recipe in `inst/reproduce/combat-s1` records the exact cell selection, normalization, NumPy thinning seeds and fixed feature panel; it requires the source COMBAT h5ad file.
 
+The tutorial also compares empirical and spike-model RNA–ADT curves side by side for cell number and UMI depth on the same donor subset. No joint-fit panel is shown.
+
 [COMBAT tutorial](https://ChesleaZ.github.io/scScale/tutorials/combat-s1.html)
 
 ## Fit independent empirical laws

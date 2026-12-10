@@ -74,34 +74,71 @@ legend("topleft",paste("Component",1:6),col=colors,pch=1:6,lty=1,bty="n",ncol=2)
 
 R² is ordinary centered R² across the seven depth means. These are in-sample diagnostics, not validation on new donors. The paired-count `scscale_spike_fit()` also defaults to affine component calibration. Set `q_through_origin=TRUE` only when a zero-intercept assumption is intended. Paired-count fits do not automatically reproduce this example's fixed feature panel, all-RNA normalization or NumPy thinning draws.
 
-## Empirical model: fit each axis independently
+## Empirical versus spike scaling curves
 
-The following small synthetic example demonstrates the interface; it is not a claim about COMBAT information scores.
+This comparison uses **the same COMBAT donor and 4,000 cells as Figure S1**, paired with their 192 ADT features. It extends the S1 example to RNA–ADT information scaling. RNA and ADT subspace ranks are both fixed at 10. Columns compare the two models; rows show cell number and UMI depth. Only empirical panels show the observed points. Each panel uses its own y-axis scale.
 
-```{r empirical}
-cell_data <- data.frame(n=c(250,500,1000,2000,4000,8000,16000))
-cell_data$I_empirical <- 3.4-.65*log1p(180/cell_data$n)
+UMI observations reuse the exact S1 binomial thinning seeds and keep all 4,000 cells; ADT is not thinned. Cell-number observations use 250, 500, 1,000, 2,000, 3,000 and 4,000 cells at full RNA depth, with three seeded draws below 4,000 and the full endpoint once. Both modalities are re-centered, re-scaled and decomposed within each cell subsample. 
+
+The **empirical** curves fit the measured information scores independently. The **spike** curves combine the S1 affine component calibration, full-depth RNA–ADT overlap, and MP-based ADT recoverability; no parameters are fitted to these information scores. As in the package spike model, target recoverability is held at its full-depth value. This assumption need not capture changes in empirical ADT subspaces at smaller cell counts. The model comparison is descriptive and in-sample.
+
+```{r comparison-fit}
+cmp <- combat_s1$scaling
+umi_data <- subset(cmp$observations,axis=="umi")
+cell_data <- subset(cmp$observations,axis=="cell")
+umi <- scscale_empirical_fit(umi_data,axis="umi",d=2000,n_reference=4000,
+  level_col="rho",seed=20261209,n_starts=30,control=list(maxit=10000))
 cell <- scscale_empirical_fit(cell_data,axis="cell")
-cell$metrics
-coef(cell)
-predict(cell,c(500,5000,50000))
+
+# Refit the spike components from the bundled sufficient statistics.
+spike <- cmp$spike_fit
+spike$x$parameters <- scscale_spike_calibrate(combat_s1$calibration)
+y_fit <- scscale_fit(cmp$target_spectrum,input="eigenvalues",n=4000,p=192,
+  fit_umi=FALSE,mp_max_iter=300,mp_grid_n=20000)
+spike$y$parameters <- data.frame(q_ref=y_fit$spikes$q_X[1:10],
+  theta_ref=y_fit$theta_X[1:10])
+spike$alignment$P <- cmp$overlap
+
+n_dense <- seq(250,4000,length.out=300)
+U_dense <- seq(min(cmp$points$x[cmp$points$axis=="umi"]),2823.5,length.out=300)
+cell_spike <- scscale_cell_scaling(spike,n=n_dense)
+umi_spike <- scscale_umi_scaling(spike,U=U_dense)
 ```
 
-For measured information curves, fit each method-target pair separately:
-
-```{r independent-api, eval=FALSE}
-umi <- scscale_empirical_fit(umi_data,axis="umi",d=10,n_reference=10000,
-  level_col="rho",seed=20260823,control=list(maxit=10000))
-cell <- scscale_empirical_fit(cell_data,axis="cell")
-# Center native RNA features/components within participants before computing MI.
-corrected <- scscale_batch_center(rna_embedding,participant_id)
-# Recompute MI with the same targets, matched cells and scoring ranks.
-batch <- scscale_empirical_fit(corrected_batch_mi,axis="batch",n_reference=10000)
+```{r comparison-validation, include=FALSE}
+score <- function(y,p) 1-sum((y-p)^2)/sum((y-mean(y))^2)
+scores <- do.call(rbind,lapply(c("cell","umi"),function(axis) {
+  # Use explicit indexing to avoid a column/local-variable name collision.
+  p <- cmp$points[cmp$points$axis==axis,]
+  empirical <- predict(if(axis=="cell")cell else umi,p$x)
+  predicted <- if(axis=="cell")scscale_cell_scaling(spike,n=p$x)$I_theory else
+    scscale_umi_scaling(spike,U=p$x)$I_theory
+  data.frame(axis=axis,model=c("Empirical","Spike"),
+    R2=c(score(p$mean,empirical),score(p$mean,predicted)))
+}))
+stopifnot(max(abs(scores$R2-cmp$scores$R2))<1e-8)
 ```
 
-There is no UMI-derived cell anchor and no transferred coefficient. UMI retains the five-parameter effective recoverability law with a smooth signal floor. Cell number uses three free parameters in I(n)=I_infinity−C log(1+B/n). Batch uses three positive parameters in I(B)=I_B1−C_B log(1+A_B(B−1)/n_reference).
+```{r comparison-curves, fig.width=10, fig.height=7}
+par(mfrow=c(2,2),mar=c(4.2,4.5,3,1))
+for(axis in c("cell","umi")) {
+  pts <- cmp$points[cmp$points$axis==axis,]
+  grid <- if(axis=="cell")n_dense else U_dense
+  ep <- predict(if(axis=="cell")cell else umi,grid)
+  sp <- if(axis=="cell")cell_spike$I_theory else umi_spike$I_theory
+  for(model in c("Empirical","Spike")) {
+    ylim <- if(model=="Empirical")range(c(ep,pts$mean)) else range(sp)
+    plot(grid,if(model=="Empirical")ep else sp,type="l",
+      col=if(model=="Empirical")"#D46A31" else "#267C9F",lwd=2,ylim=ylim,
+      xlab=if(axis=="cell")"Number of cells" else "Median total RNA UMI / cell",
+      ylab="RNA–ADT information (nats)",
+      main=paste(if(axis=="cell")"Cell number" else "UMI",model,sep=" — "))
+    if(model=="Empirical")points(pts$x,pts$mean,pch=16,col="#303942")
+  }
+}
+```
 
-UMI and cell fits use inverse variance of the level mean when estimable, otherwise equal weights; batch fits use all replicate observations. `$metrics$r_squared` is centered, unweighted R² across level means; `$metrics$replicate_r_squared` is separate. `level_col` changes scoring groups only. Always inspect `$diagnostics`: a high R² can coexist with poorly identified coefficients, especially near the inverse-n cell limit or the large-A_B batch limit.
+The compact bundled data include the observed information scores, reference overlap matrix and target spectrum, allowing these fits and curves to run without raw counts. The accompanying lab script records preprocessing and subsampling seeds. No joint-fit panel is included.
 
 ## Runtime
 

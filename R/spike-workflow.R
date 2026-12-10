@@ -377,7 +377,7 @@ scscale_spike_state <- function(fit, n, sampling_rate, eps = 1e-12) {
   x_parameters <- fit$x$parameters
   y_parameters <- fit$y$parameters
   U <- sampling_rate * fit$reference$median_umi_per_cell_X
-  q_X <- pmax(x_parameters$q_slope_b * U, 0)
+  q_X <- pmax(x_parameters$q_intercept_a + x_parameters$q_slope_b * U, 0)
   c_X <- fit$reference$p_X / n
   c_Y <- fit$reference$p_Y / n
   q_Y <- y_parameters$q_ref

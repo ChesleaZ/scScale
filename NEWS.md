@@ -1,5 +1,8 @@
 # scScale 0.0.6
 
+- Add matched COMBAT empirical-versus-spike plots for separate cell and UMI axes.
+- Fix spike predictions to include the fitted affine component intercept.
+
 - Add independent UMI, cell and batch fitting through `scscale_empirical_fit()` with level-mean R² and numerical diagnostics.
 - Deprecate sequential cell calibration; retain compatibility for existing scripts.
 - Add participant-wise representation centering before subspace scoring.
