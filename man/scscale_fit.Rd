@@ -52,7 +52,7 @@ recoverability vectors, and optional stored normalized matrix.
 \examples{
 data(gse123025_myeloid_hvg)
 x <- gse123025_myeloid_hvg$counts[1:100, 1:200]
-fit <- scscale_fit(x, mp_grid_n = 600, mp_max_iter = 50)
+fit <- scscale_fit(x, fit_umi = FALSE, mp_grid_n = 600, mp_max_iter = 50)
 head(fit$spikes)
 }
 \keyword{models}

@@ -22,13 +22,27 @@ scscale_downsample_counts <- function(counts, U, seed = NULL) {
 }
 
 scscale_downsample_counts_fraction <- function(counts, fraction, seed = NULL) {
-  counts <- as_dense_matrix(counts)
-  counts[counts < 0] <- 0
   if (!is.finite(fraction) || fraction <= 0 || fraction > 1) {
     stop("fraction must be in (0, 1].", call. = FALSE)
   }
   if (!is.null(seed)) set.seed(seed)
 
+  if (inherits(counts, "sparseMatrix")) {
+    out <- counts
+    out@x[out@x < 0] <- 0
+    if (fraction < 1) {
+      out@x <- as.numeric(stats::rbinom(
+        length(out@x),
+        size = out@x,
+        prob = fraction
+      ))
+      out <- Matrix::drop0(out)
+    }
+    return(out)
+  }
+
+  counts <- as_dense_matrix(counts)
+  counts[counts < 0] <- 0
   out <- matrix(
     stats::rbinom(length(counts), size = as.vector(counts), prob = fraction),
     nrow = nrow(counts),
@@ -179,7 +193,7 @@ scscale_umi_scaling_legacy <- function(
 
   r_eff <- min(
     as.integer(r),
-    nrow(X_ref) - 1L,
+    nrow(X_ref),
     ncol(X_ref),
     ncol(reference_fit$left_vectors)
   )

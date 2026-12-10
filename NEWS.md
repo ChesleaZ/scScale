@@ -1,5 +1,50 @@
-# scScale 0.0.4
+# scScale 0.0.6
 
+- Add independent UMI, cell and batch fitting through `scscale_empirical_fit()` with level-mean R² and numerical diagnostics.
+- Deprecate sequential cell calibration; retain compatibility for existing scripts.
+- Add participant-wise representation centering before subspace scoring.
+- Add the exact 4,000-cell COMBAT Figure S1 spectral/calibration inputs and tutorial; no Figure S2 example.
+- Default paired spike calibration to affine fits on equally weighted depth means. Use `q_through_origin = TRUE` to request the previous zero-intercept model. R² is now consistently centered.
+
+# scScale 0.0.3
+
+- Added the DOGMA-Seq held-out representation protocol through
+  `scscale_representation_heldout_mi_grid()`: one fixed evaluation set,
+  nested training prefixes, 50 default replicates, and canonical directions
+  learned only on training cells. Added the matching direct
+  `B_reference` cell-law calibration with inverse-variance weighting.
+- Rebuilt the spike-model tutorial around four MP diagnostics, three UMI
+  linearity diagnostics, and the fitted UMI and cell-number scaling curves.
+- Rebuilt the effective-model tutorial around direct empirical RNA--ADT MI
+  calibration on the full GSE164378 dataset.
+- Added a full PCA representation tutorial using externally generated
+  `irlba` RNA cell scores, raw ADT counts as the target,
+  post-representation cell subsampling, and effective marginal and joint
+  scaling predictions.
+- Representation MI grids now accept count and normalized matrix targets in
+  addition to target representations and vectors.
+- Cell-subsampling seeds in representation MI grids are now keyed by view,
+  cell count, and replicate, so adding or removing another grid point cannot
+  resample the conditions that remain.
+- Made the canonical spike UMI calibration implementation match its stated
+  model: zero-intercept OLS of spike strength against raw median UMI depth.
+- Added a representation-first effective-model workflow:
+  `scscale_thin_umi()` creates full-cell UMI views,
+  `scscale_representation_grid()` validates externally generated embeddings,
+  and `scscale_representation_mi_grid()` samples cell-number replicates after
+  representation generation.
+- Effective fits now infer calibration metadata from representation MI grids,
+  and the standard UMI, cell-number, and joint scaling functions accept
+  effective-model fits.
+- Ordered the tutorials as spike model fit, direct effective-model fit, PCA
+  representation workflow, and spike versus effective-model fit.
+- Removed the retired direct empirical cell, UMI, joint, and batch scaling-law
+  fits. Empirical MI subsampling remains as calibration input for the
+  UMI-anchored effective model.
+- The supported model families are now the Gaussian spike model and the
+  UMI-anchored effective model. Effective cell-number calibration uses one
+  nonnegative parameter: `B_reference` for held-out representation MI, or
+  \(\gamma\) for the original same-sample calibration.
 - `scscale_effective_fit()` now constrains `I_infinity` to at most twice the
   maximum empirical MI by default. Fits reaching this ceiling retain their
   observed-range curve but set `I_infinity_identified = FALSE`, record the
@@ -54,9 +99,3 @@
   fitted R-squared, number of sampled rates, and number of detected rates.
 - Added `q_X_rate_hat` to the long table and total-spike summaries in `q_total`
   and `q_total_rate_fit`.
-# scScale 0.0.5
-
-- Added a common representation API for external embeddings and the standard
-  PCA preprocessing path.
-- Added UMI-anchored and held-out cell-number fitting wrappers that share the
-  same empirical MI and effective-model plumbing.

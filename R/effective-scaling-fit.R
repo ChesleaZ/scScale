@@ -219,8 +219,8 @@ scscale_effective_summarize_umi <- function(data, U_col, mi_col, weighting) {
 
 scscale_effective_fit <- function(
   data,
-  d,
-  n_reference,
+  d = NULL,
+  n_reference = NULL,
   U_reference = NULL,
   U_col = "U",
   mi_col = "I_empirical",
@@ -231,6 +231,20 @@ scscale_effective_fit <- function(
   I_infinity_max_factor = 2,
   control = list(maxit = 5000)
 ) {
+  representation_metadata <- if (
+    inherits(data, "scscale_representation_mi_grid")
+  ) attr(data, "representation_metadata") else NULL
+  if (!is.null(representation_metadata)) {
+    if (is.null(d)) d <- representation_metadata$d
+    if (is.null(n_reference)) {
+      n_reference <- representation_metadata$n_reference
+    }
+    if (is.null(U_reference)) {
+      U_reference <- representation_metadata$U_reference
+    }
+    use_rows <- data$calibration_axis %in% c("umi", "both")
+    data <- data[use_rows, , drop = FALSE]
+  }
   weighting <- match.arg(weighting)
   d <- as.numeric(d)
   n_reference <- as.numeric(n_reference)
@@ -555,11 +569,7 @@ scscale_effective_B_prediction <- function(object, n, U, B_reference) {
   U <- rep(U, length.out = length_out)
   q_linear <- coef[["a"]] + coef[["b"]] * U
   q_linear_reference <- coef[["a"]] + coef[["b"]] * object$U_reference
-  q <- scscale_effective_signal(
-    q_linear,
-    n = object$n_reference,
-    d = object$d
-  )
+  q <- scscale_effective_signal(q_linear, n = object$n_reference, d = object$d)
   q_reference <- scscale_effective_signal(
     q_linear_reference,
     n = object$n_reference,
@@ -570,8 +580,7 @@ scscale_effective_B_prediction <- function(object, n, U, B_reference) {
   }
   q_ratio <- q / q_reference
   h <- (1 - coef[["theta_Y"]]) * q_reference
-  B_U <- B_reference * (1 + h) /
-    (q_ratio * (1 + h * q_ratio))
+  B_U <- B_reference * (1 + h) / (q_ratio * (1 + h * q_ratio))
 
   I_umi_reference <- scscale_effective_mi(
     n = object$n_reference,
@@ -583,11 +592,7 @@ scscale_effective_B_prediction <- function(object, n, U, B_reference) {
     a = coef[["a"]],
     b = coef[["b"]]
   )
-  anchor_offset <- if (!is.null(object$cell_anchor)) {
-    object$cell_anchor$offset
-  } else {
-    0
-  }
+  anchor_offset <- if (!is.null(object$cell_anchor)) object$cell_anchor$offset else 0
   I_anchor <- I_umi_reference + anchor_offset
   I_fitted <- I_anchor + coef[["C"]] * (
     log1p(B_U / object$n_reference) - log1p(B_U / n)
@@ -604,14 +609,6 @@ scscale_effective_B_prediction <- function(object, n, U, B_reference) {
   )
 }
 
-#' Calibrate the effective cell-number law with a direct reference scale
-#'
-#' Fits one nonnegative parameter, `B_reference`, at the UMI reference depth.
-#' At other UMI depths the scale is transferred by the ratio
-#' `A(q(U)) / A(q(U_reference))`, so the arbitrary absolute scale of `A` does
-#' not enter the cell-number optimization.
-#'
-#' @export
 scscale_effective_cell_calibrate_B <- function(
   object,
   data,
@@ -621,10 +618,20 @@ scscale_effective_cell_calibrate_B <- function(
   weighting = c("equal", "inverse_variance"),
   B_bounds = c(1e-12, 1e12)
 ) {
+  .Deprecated("scscale_empirical_fit", msg = "Sequential cell calibration is retired; fit axis = 'cell' independently with scscale_empirical_fit().")
   if (!inherits(object, "scscale_effective_fit")) {
     stop("object must be a scscale_effective_fit.", call. = FALSE)
   }
   weighting <- match.arg(weighting)
+  heldout_metadata <- attr(data, "heldout_metadata")
+  if (inherits(data, "scscale_representation_heldout_mi_grid")) {
+    if (is.null(heldout_metadata$training_pool_n)) {
+      stop("Held-out calibration metadata is incomplete.", call. = FALSE)
+    }
+    object$umi_n_reference <- object$n_reference
+    object$n_reference <- heldout_metadata$training_pool_n
+    object$heldout_metadata <- heldout_metadata
+  }
   B_bounds <- as.numeric(B_bounds)
   if (length(B_bounds) != 2L || any(!is.finite(B_bounds)) ||
       B_bounds[[1]] <= 0 || B_bounds[[1]] >= B_bounds[[2]]) {
@@ -643,7 +650,7 @@ scscale_effective_cell_calibrate_B <- function(
   anchor_index <- which(calibration$n == object$n_reference)
   if (length(anchor_index) != 1L) {
     stop(
-      "Cell calibration data must contain the UMI reference cell count n_reference.",
+      "Cell calibration data must contain the training reference count n_reference.",
       call. = FALSE
     )
   }
@@ -728,10 +735,15 @@ scscale_effective_cell_calibrate <- function(
   weighting = c("equal", "inverse_variance"),
   gamma_bounds = c(0, 1e4)
 ) {
+  .Deprecated("scscale_empirical_fit", msg = "Sequential cell calibration is retired; fit axis = 'cell' independently with scscale_empirical_fit().")
   if (!inherits(object, "scscale_effective_fit")) {
     stop("object must be a scscale_effective_fit.", call. = FALSE)
   }
   weighting <- match.arg(weighting)
+  if (inherits(data, "scscale_representation_mi_grid")) {
+    use_rows <- data$calibration_axis %in% c("cell", "both")
+    data <- data[use_rows, , drop = FALSE]
+  }
   gamma_bounds <- as.numeric(gamma_bounds)
   if (length(gamma_bounds) != 2L || any(!is.finite(gamma_bounds)) ||
       gamma_bounds[[1]] < 0 || gamma_bounds[[1]] >= gamma_bounds[[2]]) {

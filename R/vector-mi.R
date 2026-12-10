@@ -81,7 +81,7 @@ scscale_empirical_mi <- function(
   x,
   target,
   r = 10,
-  input = c("counts", "normalized"),
+  input = c("counts", "normalized", "representation"),
   target_input = input,
   target_depth = 1e4,
   count_transform = c("log1p_cpm", "pearson_residual", "log1p"),
@@ -94,7 +94,10 @@ scscale_empirical_mi <- function(
   y_rank = NULL
 ) {
   input <- match.arg(input)
-  target_input <- match.arg(target_input)
+  target_input <- match.arg(
+    target_input,
+    choices = c("counts", "normalized", "representation")
+  )
   count_transform <- match.arg(count_transform)
   x <- counts_matrix(x)
   if (is.null(colnames(x))) colnames(x) <- paste0("cell_", seq_len(ncol(x)))
@@ -123,6 +126,12 @@ scscale_empirical_mi <- function(
         center = center,
         scale = scale
       )
+    } else if (input == "representation") {
+      scscale_standardize_rows(
+        as_dense_matrix(x),
+        center = center,
+        scale = scale
+      )
     } else {
       as_dense_matrix(x)
     }
@@ -131,6 +140,12 @@ scscale_empirical_mi <- function(
         y,
         target_depth = target_depth,
         count_transform = count_transform,
+        center = center,
+        scale = scale
+      )
+    } else if (target_input == "representation") {
+      scscale_standardize_rows(
+        as_dense_matrix(y),
         center = center,
         scale = scale
       )
@@ -174,6 +189,12 @@ scscale_empirical_mi <- function(
         x,
         target_depth = target_depth,
         count_transform = count_transform,
+        center = center,
+        scale = scale
+      )
+    } else if (input == "representation") {
+      scscale_standardize_rows(
+        as_dense_matrix(x),
         center = center,
         scale = scale
       )

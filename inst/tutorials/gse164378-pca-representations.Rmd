@@ -1,0 +1,366 @@
+---
+title: "External PCA Representation Workflow"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    code_folding: show
+---
+
+> Historical example. Sequential empirical calibration is retired; use combat-s1.Rmd for the current API.
+
+
+This tutorial applies the UMI-anchored effective model to user-generated
+representations of the full GSE164378 RNA--ADT dataset. `scScale` creates the
+UMI-thinned RNA matrices, but the rank-8 PCA cell representations are
+generated externally with `irlba`. The original ADT count matrix is the fixed
+target throughout the fit.
+
+Cell-number scaling follows the held-out protocol used in the preliminary
+DOGMA-Seq analysis. PCA is fitted once per UMI view. At full UMI depth, a
+fixed set of 1,000 cells is reserved for evaluation; canonical directions are
+learned on nested subsets of the remaining 3,000 cells and evaluated only on
+the held-out cells. Thus the representation is not regenerated for every cell
+number or replicate.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  dpi = 110
+)
+library(scScale)
+data(gse164378_3p_citeseq_hvg)
+
+if (!requireNamespace("irlba", quietly = TRUE)) {
+  stop("This tutorial requires the suggested package irlba.")
+}
+
+X <- gse164378_3p_citeseq_hvg$rna_counts
+Y <- gse164378_3p_citeseq_hvg$adt_counts
+sampling_rates <- c(0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.00)
+cell_numbers <- seq(1000, 3000, by = 500)
+n_evaluation <- 1000
+cell_replicates <- 50
+representation_rank <- 8
+mi_rank <- 8
+```
+
+## 1. Generate full-cell UMI views
+
+`scscale_thin_umi()` independently thins RNA molecules while retaining all
+4,000 cells. Each non-reference depth receives three UMI replicates, whereas
+the original full-depth matrix is stored once.
+
+```{r thin-rna-counts}
+umi_views <- scscale_thin_umi(
+  X,
+  sampling_rates = sampling_rates,
+  n_replicates = 3,
+  seed = 164378
+)
+```
+
+The manifest stores the requested thinning fraction and the observed raw
+median UMI per cell `U`. Downstream model fitting uses `U`.
+
+## 2. Generate PCA representations outside scScale
+
+The external function below library-size normalizes each count matrix,
+applies `log1p`, and computes the leading eight principal-component scores with
+`irlba::prcomp_irlba()`. The scores are returned in the `dimension by cell`
+convention required by the representation workflow.
+
+```{r external-pca-function}
+pca_representation <- function(counts, rank = 8, seed = 1) {
+  library_size <- colSums(counts)
+  library_size[!is.finite(library_size) | library_size <= 0] <- 1
+
+  normalized <- counts %*% Matrix::Diagonal(x = 1e4 / library_size)
+  normalized <- log1p(normalized)
+
+  set.seed(seed)
+  model <- irlba::prcomp_irlba(
+    Matrix::t(normalized),
+    n = rank,
+    center = TRUE,
+    scale. = FALSE
+  )
+
+  representation <- t(model$x)
+  rownames(representation) <- paste0("PC_", seq_len(nrow(representation)))
+  colnames(representation) <- colnames(counts)
+  representation
+}
+```
+
+Fit one RNA representation for every UMI view. The seed stored in the view
+manifest makes every randomized PCA fit reproducible. ADT is retained as a
+raw count matrix and is normalized by the empirical-MI call.
+
+```{r generate-pca-representations}
+X_representations <- Map(
+  f = pca_representation,
+  counts = umi_views$matrices,
+  seed = umi_views$manifest$seed,
+  MoreArgs = list(rank = representation_rank)
+)
+
+```
+
+`scscale_representation_grid()` validates that every supplied matrix has the
+same representation dimension and exactly the expected named cells. It does
+not alter the PCA scores.
+
+```{r validate-representations}
+representation_grid <- scscale_representation_grid(
+  umi_views,
+  X_representations
+)
+```
+
+## 3. Measure UMI and held-out cell-number MI
+
+The UMI arm measures every independently generated RNA PCA representation
+using all 4,000 cells. It is kept separate from the cell-number experiment.
+
+```{r empirical-representation-mi}
+umi_grid <- scscale_representation_mi_grid(
+  representation_grid,
+  target = Y,
+  target_input = "counts",
+  n_grid = ncol(X),
+  cell_replicates = 1,
+  design = "calibration_axes",
+  x_rank = mi_rank,
+  y_rank = mi_rank,
+  use_irlba = FALSE,
+  seed = 364378
+)
+```
+
+For cell-number scaling, `scScale` now uses the same held-out experiment as
+the DOGMA-Seq preliminary fit:
+
+1. Hold out one fixed 1,000-cell evaluation set.
+2. Use the other 3,000 cells as the training pool.
+3. For each of 50 replicates, randomly permute the training pool once and use
+   nested prefixes of 1,000, 1,500, ..., 3,000 cells.
+4. Learn the paired canonical directions on each training subset and measure
+   MI on the same fixed evaluation cells.
+
+```{r heldout-cell-number-mi}
+cell_grid <- scscale_representation_heldout_mi_grid(
+  representation_grid,
+  target = Y,
+  target_input = "counts",
+  n_grid = cell_numbers,
+  n_evaluation = n_evaluation,
+  cell_replicates = cell_replicates,
+  x_rank = mi_rank,
+  y_rank = mi_rank,
+  use_irlba = FALSE,
+  seed = 564378
+)
+```
+
+The RNA representation remains rank 8. ADT is not compressed by PCA: raw ADT
+counts are normalized internally and converted to a fixed rank-8 target
+subspace. Only the small CCA fit is relearned across training sizes and
+replicates.
+
+## 4. Fit the effective model
+
+The UMI fit reads the representation dimension, reference cell number, and
+reference UMI level from `umi_grid`. It estimates
+\((I_\infty,C,\theta_Y,a,b)\). The cell calibration then holds those
+parameters fixed and estimates only the reference cell-scale parameter
+\(B_{\mathrm{ref}}\), using inverse-variance weighting of the 50-replicate
+means. This is the same one-parameter calibration used in the DOGMA-Seq fit.
+
+```{r fit-effective-representation-model}
+effective_umi_fit <- scscale_effective_fit(
+  umi_grid,
+  weighting = "equal",
+  n_starts = 10,
+  seed = 464378
+)
+
+effective_fit <- scscale_effective_cell_calibrate_B(
+  effective_umi_fit,
+  cell_grid,
+  weighting = "inverse_variance"
+)
+```
+
+## 5. Predict the marginal scaling laws
+
+```{r predict-representation-laws}
+U_grid <- seq(0, effective_fit$U_reference, length.out = 250)
+n_grid <- seq(
+  min(cell_numbers),
+  effective_fit$n_reference,
+  length.out = 250
+)
+
+umi_curve <- scscale_umi_scaling(
+  effective_umi_fit,
+  U = U_grid
+)
+cell_curve <- scscale_cell_scaling(
+  effective_fit,
+  n = n_grid
+)
+
+umi_observed <- subset(umi_grid, calibration_axis %in% c("umi", "both"))
+cell_observed <- cell_grid
+
+summarize_replicates <- function(data, group_col, x_col) {
+  groups <- split(data, data[[group_col]])
+  rows <- lapply(groups, function(group) {
+    values <- group$I_empirical
+    data.frame(
+      x = mean(group[[x_col]]),
+      I_mean = mean(values),
+      I_sd = if (length(values) > 1) {
+        sd(values)
+      } else {
+        0
+      }
+    )
+  })
+  do.call(rbind, rows)
+}
+
+umi_summary <- summarize_replicates(
+  umi_observed,
+  group_col = "sampling_rate",
+  x_col = "U"
+)
+cell_summary <- summarize_replicates(
+  cell_observed,
+  group_col = "n",
+  x_col = "n"
+)
+```
+
+```{r representation-marginal-fits, fig.width=11, fig.height=4.5}
+old_par <- par(mfrow = c(1, 2), mar = c(4.2, 4.5, 2.8, 0.8))
+
+plot(
+  umi_curve$U,
+  umi_curve$I_fitted,
+  type = "l",
+  lwd = 2,
+  col = "#0072B2",
+  ylim = range(c(
+    umi_curve$I_fitted,
+    umi_summary$I_mean - umi_summary$I_sd,
+    umi_summary$I_mean + umi_summary$I_sd
+  )),
+  xlab = "Median UMI per cell, U",
+  ylab = "RNA PCA vs raw ADT MI",
+  main = "RNA PCA vs raw ADT: UMI scaling"
+)
+umi_with_sd <- umi_summary$I_sd > 1e-8
+arrows(
+  umi_summary$x[umi_with_sd],
+  umi_summary$I_mean[umi_with_sd] - umi_summary$I_sd[umi_with_sd],
+  umi_summary$x[umi_with_sd],
+  umi_summary$I_mean[umi_with_sd] + umi_summary$I_sd[umi_with_sd],
+  angle = 90,
+  code = 3,
+  length = 0.04,
+  col = "#D55E00"
+)
+points(umi_summary$x, umi_summary$I_mean, pch = 16, col = "#D55E00")
+legend(
+  "bottomright",
+  legend = c("effective fit", "empirical mean +/- SD"),
+  col = c("#0072B2", "#D55E00"),
+  lty = c(1, NA),
+  pch = c(NA, 16),
+  lwd = c(2, NA),
+  bty = "n"
+)
+
+plot(
+  cell_curve$n,
+  cell_curve$I_fitted,
+  type = "l",
+  lwd = 2,
+  col = "#0072B2",
+  ylim = range(c(
+    cell_curve$I_fitted,
+    cell_summary$I_mean - cell_summary$I_sd,
+    cell_summary$I_mean + cell_summary$I_sd
+  )),
+  xlab = "Cell number",
+  ylab = "Held-out RNA PCA vs raw ADT MI",
+  main = "Held-out cell-number scaling"
+)
+cell_with_sd <- cell_summary$I_sd > 1e-8
+arrows(
+  cell_summary$x[cell_with_sd],
+  cell_summary$I_mean[cell_with_sd] - cell_summary$I_sd[cell_with_sd],
+  cell_summary$x[cell_with_sd],
+  cell_summary$I_mean[cell_with_sd] + cell_summary$I_sd[cell_with_sd],
+  angle = 90,
+  code = 3,
+  length = 0.04,
+  col = "#D55E00"
+)
+points(cell_summary$x, cell_summary$I_mean, pch = 16, col = "#D55E00")
+par(old_par)
+```
+
+The cell points show held-out performance as cell number increases. Their
+variation reflects the 50 nested training permutations, not changes to the
+evaluation cells or repeated PCA fitting.
+
+## 6. Predict the joint cell-number and UMI law
+
+The final prediction varies both experimental axes while reusing the same
+effective fit.
+
+```{r predict-representation-joint-law}
+joint_curve <- scscale_joint_scaling(
+  effective_fit,
+  n = seq(min(cell_numbers), effective_fit$n_reference, length.out = 250),
+  sampling_rate = c(0.20, 0.50, 1.00)
+)
+```
+
+```{r representation-joint-scaling, fig.width=8, fig.height=5.2}
+rate_levels <- sort(unique(joint_curve$sampling_rate))
+rate_colors <- setNames(
+  grDevices::hcl.colors(length(rate_levels), "Dark 3"),
+  rate_levels
+)
+
+plot(
+  NA,
+  xlim = range(joint_curve$n),
+  ylim = range(joint_curve$I_fitted),
+  xlab = "Cell number",
+  ylab = expression(hat(I)(n, U)),
+  main = "RNA PCA vs raw ADT: joint scaling"
+)
+for (rate in rate_levels) {
+  curve <- joint_curve[joint_curve$sampling_rate == rate, ]
+  lines(
+    curve$n,
+    curve$I_fitted,
+    col = rate_colors[as.character(rate)],
+    lwd = 2
+  )
+}
+legend(
+  "bottomright",
+  legend = paste0("UMI rate = ", rate_levels),
+  col = rate_colors[as.character(rate_levels)],
+  lwd = 2,
+  bty = "n"
+)
+```

@@ -11,10 +11,8 @@ scscale_spike_fit(x, y,
   umi_replicates = 1,
   count_transform = c("log1p_cpm", "pearson_residual", "log1p"),
   mp_max_iter = 300, mp_grid_n = 3000, x_rank = NULL, y_rank = NULL,
-  x_force_spikes = FALSE, y_force_spikes = FALSE,
-  alignment_theta_floor = 1e-6,
-  alignment_max_singular = 1 - 1e-8, seed = 1,
-  use_irlba = TRUE, ...)
+  x_force_spikes = FALSE, y_force_spikes = FALSE, seed = 1,
+  use_irlba = TRUE, q_through_origin = FALSE, ...)
 
 scscale_cell_scaling(fit = NULL, n = NULL, ..., q_X = NULL)
 
@@ -27,6 +25,8 @@ scscale_joint_scaling(fit, n, sampling_rate = NULL, U = NULL,
 \method{print}{scscale_spike_fit}(x, ...)
 }
 \arguments{
+\item{q_through_origin}{Force zero-intercept component fits; default FALSE uses affine fits on equally weighted depth means.}
+
 \item{x, y}{Matched feature-by-cell count matrices for the X and Y
 modalities.}
 \item{umi_sampling_rates}{UMI thinning fractions used to calibrate the
@@ -41,16 +41,13 @@ rate.}
 components.}
 \item{x_force_spikes, y_force_spikes}{Whether to force the retained leading
 components to be spikes.}
-\item{alignment_theta_floor}{Lower bound applied to reference recoverabilities
-when deattenuating the observed reference alignment matrix.}
-\item{alignment_max_singular}{Upper bound for singular values of the
-deattenuated alignment matrix.}
 \item{seed}{Random seed base for UMI thinning.}
 \item{use_irlba}{Whether to use \pkg{irlba} for partial singular-value
 decompositions when available.}
 \item{...}{Additional preprocessing and spike-fit arguments. The scaling
 functions retain compatibility with their earlier low-level signatures.}
-\item{fit}{A complete \code{scscale_spike_fit} object.}
+\item{fit}{A complete \code{scscale_spike_fit} or
+\code{scscale_effective_fit} object.}
 \item{n}{One or more absolute cell numbers.}
 \item{sampling_rate}{One or more positive UMI sampling rates. Values above one
 request extrapolation.}
@@ -64,43 +61,32 @@ UMI helpers.}
 \description{
 \code{scscale_spike_fit()} performs all data-dependent calibration once. It
 fits the reference X and Y Gaussian spike models, selects ranks, computes
-reference \eqn{q} and recoverability parameters, measures the observed X--Y
-PC alignment \eqn{P_{\rm obs}}, projects every UMI-thinned X matrix onto the fixed full-depth feature
+reference \eqn{q} and recoverability parameters, estimates the X--Y alignment
+matrix, projects every UMI-thinned X matrix onto the fixed full-depth feature
 directions, estimates the noise from their fixed residual complement, and
 calculates
 \deqn{q_{X,k}(U)=
 \frac{[\widehat v_k(U)-\widehat\tau_X^2(U)]_+}
 {\widehat\tau_X^2(U)}.}
-It then fits a zero-anchored ordinary least-squares UMI law for every reference
-X spike:
-\deqn{q_{X,k}(U)=b_kU.}
-The zero-depth constraint enforces \eqn{q_{X,k}(0)=0} and prevents a fitted
-intercept from creating nonzero recoverability without any sampled UMIs.
+It then fits an ordinary least-squares UMI law for every reference X spike:
+\deqn{q_{X,k}(U)=a_k+b_kU.}
 
-The three scaling helpers are deterministic views of the same fitted model.
+The three scaling helpers are deterministic views of a fitted spike or
+effective model.
 \code{scscale_cell_scaling()} evaluates \eqn{I(n,1)},
 \code{scscale_umi_scaling()} evaluates \eqn{I(n_{\mathrm{ref}},\rho)}, and
 \code{scscale_joint_scaling()} evaluates the Cartesian grid
 \eqn{I(n,\rho)}. Cell number does not enter \eqn{q_{X,k}(U)}. Each helper
 calculates \eqn{c_X(n)=p_X/n}, applies the RMT recoverability formula to
 \eqn{q_{X,k}(U)} and \eqn{c_X(n)}, and then computes MI using the fixed
-target-side recoverability and a calibrated alignment matrix. The calibration
-removes reference recoverability from the observed PC overlap,
-\deqn{\widehat K=\Theta_{X,{\rm ref}}^{-1/2}P_{\rm obs}
-\Theta_{Y,{\rm ref}}^{-1/2},}
-then clips singular values of \eqn{\widehat K} to the configured upper bound.
-At a requested state it reconstructs
-\deqn{M(n,U)=\Theta_X(n,U)^{1/2}\widehat K
-\Theta_Y(n,U)^{1/2}.}
-When clipping is inactive, this reproduces the empirical reference overlap
-exactly instead of attenuating it twice.
+target-side recoverability and reference alignment matrix.
 
 The spike-model ceiling is calculated once from the fitted object by setting
 every retained X-side recoverability to one while leaving the fitted
 target-side recoverabilities unchanged:
 \deqn{I_\infty=
 -\frac{1}{2}\sum_\ell
-\log\left[1-\sigma_\ell^2\left(\widehat K\Theta_Y^{1/2}\right)\right].}
+\log\left[1-\sigma_\ell^2\left(P\Theta_Y^{1/2}\right)\right].}
 It is therefore a derived quantity rather than a fitted parameter, and the
 same scalar is returned by the cell-number, UMI-depth, and joint scaling
 helpers.
@@ -109,9 +95,8 @@ helpers.
 \code{scscale_spike_fit()} returns an object of class
 \code{scscale_spike_fit}. Its \code{x} and \code{y} elements contain the
 canonical component parameter tables; \code{alignment$P} contains the
-observed reference overlap matrix and \code{alignment$K} contains its
-deattenuated, singular-value-regularized calibration; \code{umi$parameters}
-contains the zero intercepts and fitted \eqn{q} slopes; and \code{diagnostics} contains the
+reference overlap matrix; \code{umi$parameters} contains the fitted
+affine \eqn{q_X(U)=a+bU} coefficients; and \code{diagnostics} contains the
 rate-specific projected variance, excess variance, fixed-residual noise
 estimates, and reference MP histories.
 
@@ -120,6 +105,10 @@ aspect ratios, theoretical MI, the shared \eqn{I_\infty} upper bound, and
 effective rank. The underlying per-component states are attached to these
 data frames as a \code{states} attribute. The fitted object also stores the
 scalar as \code{I_infinity} and its construction in \code{ceiling}.
+
+For an effective fit, the helpers return the columns produced by
+\code{predict.scscale_effective_fit()}, including \code{I_fitted}; UMI and
+joint curves also include \code{sampling_rate}.
 }
 \examples{
 \dontrun{
@@ -139,6 +128,6 @@ joint <- scscale_joint_scaling(
 }
 \seealso{
 \code{\link{scscale_fit}},
-\code{\link{scscale_empirical_scaling_fit}}
+\code{\link{scscale_effective_fit}}
 }
 \keyword{models}

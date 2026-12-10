@@ -7,6 +7,8 @@ Gaussian spike fitting and low-rank spectral mutual information utilities for
 single-cell scaling-law analyses.
 }
 \details{
+The current two model families are spike modeling (\code{scscale_fit}, \code{scscale_spike_fit}) and independent empirical fitting (\code{scscale_empirical_fit}). The main example is \code{combat_s1}.
+
 The recommended paired-modality workflow is a single call to
 \code{\link{scscale}}. It fits the full-depth pair, UMI-depth scaling,
 cell-number scaling, and the joint \eqn{I(n,U)} grid.

@@ -1,0 +1,2 @@
+3.11.15 | packaged by conda-forge | (main, Jun 11 2026, 03:34:02) [GCC 14.3.0]
+numpy 2.4.6 scipy 1.17.1 pandas 2.3.3 anndata 0.12.19

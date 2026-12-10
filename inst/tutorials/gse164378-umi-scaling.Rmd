@@ -1,135 +1,349 @@
 ---
-title: "Sequencing-Depth Scaling With GSE164378 3' CITE-seq RNA"
-output: html_document
+title: "Effective Model Fit"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    code_folding: show
 ---
 
-This tutorial tests the sequencing-depth scaling model on the RNA side of the
-package GSE164378 3' CITE-seq example. ADT counts are kept in the example data
-for paired-modality MI tutorials, but this page only checks RNA spike scaling.
+> Historical example. Sequential empirical calibration is retired; use combat-s1.Rmd for the current API.
+
+
+This tutorial fits the UMI-anchored effective model directly to empirical
+RNA--ADT mutual information from the same full GSE164378 dataset used in the
+spike-model tutorial. It does not generate or fit representations, and it
+does not fit a spike model.
 
 ```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  dpi = 110
+)
 library(scScale)
 data(gse164378_3p_citeseq_hvg)
 
-counts <- gse164378_3p_citeseq_hvg$rna_counts
-adt <- gse164378_3p_citeseq_hvg$adt_counts
-count_transform <- "log1p_cpm"
-```
-
-## Fit UMI Scaling
-
-The fit uses full-depth RNA feature directions as the reference, then projects
-each globally thinned RNA matrix onto those directions. For sampling rate
-`rho`, every RNA count is sampled with probability `rho`.
-
-```{r fit-umi-scaling}
+X <- gse164378_3p_citeseq_hvg$rna_counts
+Y <- gse164378_3p_citeseq_hvg$adt_counts
+n_reference <- ncol(X)
+U_reference <- median(colSums(X))
 sampling_rates <- c(0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.00)
+cell_numbers <- seq(500, n_reference, by = 500)
+mi_rank <- 12
 
-umi_scaling <- scscale_umi_scaling(
-  counts,
+available_cores <- parallel::detectCores(logical = TRUE)
+n_workers <- if (is.na(available_cores)) {
+  1L
+} else {
+  max(1L, min(4L, available_cores))
+}
+```
+
+## 1. Measure empirical RNA--ADT MI
+
+### UMI calibration arm
+
+The UMI arm keeps all 4,000 cells and independently thins the RNA counts at
+each sequencing depth. `scscale_empirical_inu_grid()` then calculates
+fixed-rank empirical MI between the thinned RNA counts and the full-depth ADT
+counts.
+
+```{r empirical-umi-grid}
+umi_observed <- scscale_empirical_inu_grid(
+  X,
+  Y,
+  n_grid = n_reference,
   sampling_rates = sampling_rates,
-  count_transform = count_transform,
-  r = 12,
-  seed = 164378,
-  n_replicates = 1,
-  empirical = FALSE,
-  mp_max_iter = 300,
-  mp_grid_n = 2500
+  r = mi_rank,
+  n_replicates = 3,
+  n_workers = n_workers,
+  seed = 264378
 )
 
-umi_scaling$q_fit_rate
-umi_scaling$q_total_rate_fit
+# Fit against the raw median UMI actually observed after thinning.
+umi_observed$U_requested <- umi_observed$U
+umi_observed$U <- umi_observed$actual_median_umi_per_cell
+```
 
-plot_total <- subset(umi_scaling$q_total, sampling_rate > 0.1)
-plot_total_model <- lm(q_total ~ sampling_rate, data = plot_total)
-plot_total$q_total_rate_hat <- predict(plot_total_model, newdata = plot_total)
-plot_total_r2 <- summary(plot_total_model)$r.squared
+The thinning fraction controls count sampling, but the effective model uses
+the observed raw median UMI per cell, `U`, as its predictor.
 
-data.frame(
-  q_total_rate_intercept = unname(coef(plot_total_model)[1]),
-  q_total_rate_slope = unname(coef(plot_total_model)[2]),
-  q_total_rate_r2 = plot_total_r2
+### Cell-number calibration arm
+
+The cell arm keeps RNA at full sequencing depth and draws independent cell
+subsamples. The reference-depth value `U_reference` is held fixed; only the
+number of cells changes.
+
+```{r empirical-cell-grid}
+cell_observed <- scscale_empirical_inu_grid(
+  X,
+  Y,
+  n_grid = cell_numbers,
+  sampling_rates = 1,
+  r = mi_rank,
+  n_replicates = 10,
+  n_workers = n_workers,
+  seed = 364378
 )
 ```
 
-## Linear Fits
+These two empirical grids are calibration data for one effective model. They
+are not additional scaling-law fits.
 
-```{r plot-umi-linear-fits, fig.width=11, fig.height=3.7}
-top_ranks <- 1:6
-plot_q <- subset(umi_scaling$scaling, rank %in% top_ranks)
-cols <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#56B4E9", "#E69F00")
+## 2. Fit the effective model
 
-old_par <- par(mfrow = c(1, 3), mar = c(4.2, 4.2, 2.4, 1))
-plot(
-  NA,
-  xlim = range(plot_q$sampling_rate),
-  ylim = range(c(plot_q$q_X, plot_q$q_X_rate_hat)),
-  xlab = expression("Sampling rate " * rho),
-  ylab = expression(q[X*k](rho)),
-  main = "Top spike fits"
+At the reference cell number, `scscale_effective_fit()` estimates
+\((I_\infty,C,\theta_Y,a,b)\) from the UMI arm. The effective signal is
+
+\[
+q_{\mathrm{lin}}(U)=a+bU,
+\]
+
+which enters the smooth effective recoverability law. This is distinct from
+the zero-intercept per-spike calibration checked in tutorial 1.
+
+```{r fit-effective-umi}
+effective_umi_fit <- scscale_effective_fit(
+  umi_observed,
+  d = nrow(X),
+  n_reference = n_reference,
+  U_reference = U_reference,
+  weighting = "equal",
+  n_starts = 10,
+  seed = 464378
 )
-for (i in seq_along(top_ranks)) {
-  k <- top_ranks[i]
-  df <- plot_q[plot_q$rank == k, ]
-  points(df$sampling_rate, df$q_X, pch = 16, col = cols[i])
-  fit_df <- unique(df[, c("sampling_rate", "q_X_rate_hat")])
-  fit_df <- fit_df[order(fit_df$sampling_rate), ]
-  lines(fit_df$sampling_rate, fit_df$q_X_rate_hat, col = cols[i], lwd = 2)
+```
+
+Next, `scscale_effective_cell_calibrate()` holds those five UMI parameters
+fixed and estimates only the nonnegative cell-number parameter \(\gamma\).
+The empirical MI at \((n_0,U_0)\) supplies the reference anchor and adds no
+fitted parameter.
+
+```{r fit-effective-cell}
+effective_fit <- scscale_effective_cell_calibrate(
+  effective_umi_fit,
+  cell_observed,
+  weighting = "equal"
+)
+```
+
+## 3. Predict the marginal scaling laws
+
+The standard scaling functions evaluate the saved fits without recomputing
+empirical MI. The UMI curve uses the five-parameter UMI fit, and the
+cell-number curve uses the calibrated \(\gamma\) fit.
+
+```{r predict-marginal-laws}
+U_grid <- seq(0, U_reference, length.out = 250)
+n_grid <- seq(min(cell_numbers), n_reference, length.out = 250)
+
+umi_curve <- scscale_umi_scaling(
+  effective_umi_fit,
+  U = U_grid
+)
+cell_curve <- scscale_cell_scaling(
+  effective_fit,
+  n = n_grid
+)
+
+summarize_replicates <- function(data, group_col, x_col) {
+  groups <- split(data, data[[group_col]])
+  rows <- lapply(groups, function(group) {
+    values <- group$I_empirical
+    data.frame(
+      x = mean(group[[x_col]]),
+      I_mean = mean(values),
+      I_se = if (length(values) > 1) {
+        sd(values) / sqrt(length(values))
+      } else {
+        0
+      }
+    )
+  })
+  do.call(rbind, rows)
 }
-legend(
-  "topleft",
-  legend = paste0("k=", top_ranks),
-  col = cols,
-  pch = 16,
-  lwd = 2,
-  bty = "n",
-  cex = 0.85
+
+umi_summary <- summarize_replicates(
+  umi_observed,
+  group_col = "sampling_rate",
+  x_col = "U"
 )
+cell_summary <- summarize_replicates(
+  cell_observed,
+  group_col = "n",
+  x_col = "n"
+)
+```
+
+The points are replicate means and the bars are standard errors. The denser
+cell-number arm contains ten independent replicates at each of eight cell
+numbers.
+
+```{r marginal-scaling-fits, fig.width=11, fig.height=4.5}
+old_par <- par(mfrow = c(1, 2), mar = c(4.2, 4.5, 2.8, 0.8))
 
 plot(
-  plot_total$sampling_rate,
-  plot_total$q_total,
-  pch = 16,
+  umi_curve$U,
+  umi_curve$I_fitted,
+  type = "l",
+  lwd = 2,
   col = "#0072B2",
-  xlab = expression("Sampling rate " * rho),
-  ylab = expression(sum(q[X*k](rho))),
-  main = "Total spike strength"
+  ylim = range(c(
+    umi_curve$I_fitted,
+    umi_summary$I_mean - umi_summary$I_se,
+    umi_summary$I_mean + umi_summary$I_se
+  )),
+  xlab = "Median UMI per cell, U",
+  ylab = "Empirical RNA-ADT MI",
+  main = "Effective UMI fit"
 )
-lines(
-  plot_total$sampling_rate,
-  plot_total$q_total_rate_hat,
-  col = "#D55E00",
-  lwd = 2
+umi_with_se <- umi_summary$I_se > 1e-8
+arrows(
+  umi_summary$x[umi_with_se],
+  umi_summary$I_mean[umi_with_se] - umi_summary$I_se[umi_with_se],
+  umi_summary$x[umi_with_se],
+  umi_summary$I_mean[umi_with_se] + umi_summary$I_se[umi_with_se],
+  angle = 90,
+  code = 3,
+  length = 0.04,
+  col = "#D55E00"
 )
+points(umi_summary$x, umi_summary$I_mean, pch = 16, col = "#D55E00")
 legend(
-  "topleft",
-  legend = c("observed", "linear fit"),
+  "bottomright",
+  legend = c("effective fit", "empirical MI"),
   col = c("#0072B2", "#D55E00"),
-  pch = c(16, NA),
-  lwd = c(NA, 2),
+  lty = c(1, NA),
+  pch = c(NA, 16),
+  lwd = c(2, NA),
   bty = "n"
 )
 
 plot(
-  umi_scaling$q_fit_rate$rank,
-  umi_scaling$q_fit_rate$q_rate_r2,
-  type = "h",
-  lwd = 4,
+  cell_curve$n,
+  cell_curve$I_fitted,
+  type = "l",
+  lwd = 2,
   col = "#0072B2",
-  ylim = c(0, 1),
-  xlab = "Spike rank k",
-  ylab = expression(R^2),
-  main = expression(R^2 * " across spikes")
+  ylim = range(c(
+    cell_curve$I_fitted,
+    cell_summary$I_mean - cell_summary$I_se,
+    cell_summary$I_mean + cell_summary$I_se
+  )),
+  xlab = "Number of cells",
+  ylab = "Empirical RNA-ADT MI",
+  main = "Effective cell-number fit"
 )
-points(umi_scaling$q_fit_rate$rank, umi_scaling$q_fit_rate$q_rate_r2, pch = 16, col = "#0072B2")
-abline(h = plot_total_r2, col = "#D55E00", lwd = 2, lty = 2)
+cell_with_se <- cell_summary$I_se > 1e-8
+arrows(
+  cell_summary$x[cell_with_se],
+  cell_summary$I_mean[cell_with_se] - cell_summary$I_se[cell_with_se],
+  cell_summary$x[cell_with_se],
+  cell_summary$I_mean[cell_with_se] + cell_summary$I_se[cell_with_se],
+  angle = 90,
+  code = 3,
+  length = 0.04,
+  col = "#D55E00"
+)
+points(cell_summary$x, cell_summary$I_mean, pch = 16, col = "#D55E00")
 legend(
   "bottomright",
-  legend = expression("total " * R^2),
-  col = "#D55E00",
-  lwd = 2,
-  lty = 2,
+  legend = c("effective fit", "empirical mean +/- SE"),
+  col = c("#0072B2", "#D55E00"),
+  lty = c(1, NA),
+  pch = c(NA, 16),
+  lwd = c(2, NA),
   bty = "n"
 )
 par(old_par)
+```
+
+## 4. Predict the joint cell-number and UMI law
+
+The same fitted object predicts \(I(n,U)\) jointly. The first plot stays
+within the observed range. The second reproduces the old tutorial's
+two-variable extrapolation, extending both cell number and UMI depth.
+
+```{r predict-joint-law}
+joint_curve <- scscale_joint_scaling(
+  effective_fit,
+  n = seq(min(cell_numbers), n_reference, length.out = 250),
+  sampling_rate = c(0.20, 0.50, 1.00)
+)
+
+joint_extrapolation <- scscale_joint_scaling(
+  effective_fit,
+  n = seq(min(cell_numbers), 2 * n_reference, length.out = 400),
+  sampling_rate = c(0.20, 0.50, 1.00, 2.00, 4.00)
+)
+```
+
+```{r joint-scaling-by-umi, fig.width=8, fig.height=5.2}
+rate_levels <- sort(unique(joint_curve$sampling_rate))
+rate_colors <- setNames(
+  grDevices::hcl.colors(length(rate_levels), "Dark 3"),
+  rate_levels
+)
+
+plot(
+  NA,
+  xlim = range(joint_curve$n),
+  ylim = range(joint_curve$I_fitted),
+  xlab = "Number of cells",
+  ylab = expression(hat(I)(n, U)),
+  main = "Joint scaling by UMI level"
+)
+for (rate in rate_levels) {
+  curve <- joint_curve[joint_curve$sampling_rate == rate, ]
+  lines(
+    curve$n,
+    curve$I_fitted,
+    col = rate_colors[as.character(rate)],
+    lwd = 2
+  )
+}
+legend(
+  "bottomright",
+  legend = paste0("UMI rate = ", rate_levels),
+  col = rate_colors[as.character(rate_levels)],
+  lwd = 2,
+  bty = "n"
+)
+```
+
+```{r joint-scaling-extrapolation, fig.width=8, fig.height=5.2}
+rate_levels <- sort(unique(joint_extrapolation$sampling_rate))
+rate_colors <- setNames(
+  grDevices::hcl.colors(length(rate_levels), "Dark 3"),
+  rate_levels
+)
+
+plot(
+  NA,
+  xlim = c(0, 2),
+  ylim = range(joint_extrapolation$I_fitted),
+  xlab = "Cell number / reference cell number",
+  ylab = expression(hat(I)(n, U)),
+  main = "Joint scaling extrapolation"
+)
+for (rate in rate_levels) {
+  curve <- joint_extrapolation[
+    joint_extrapolation$sampling_rate == rate,
+  ]
+  lines(
+    curve$n / n_reference,
+    curve$I_fitted,
+    col = rate_colors[as.character(rate)],
+    lwd = 2
+  )
+}
+legend(
+  "bottomright",
+  legend = paste0("UMI rate = ", rate_levels),
+  col = rate_colors[as.character(rate_levels)],
+  lwd = 2,
+  bty = "n"
+)
 ```

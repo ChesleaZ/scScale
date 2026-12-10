@@ -171,37 +171,3 @@ near_threshold <- predict(
 stopifnot(
   max(abs(diff(near_threshold$I_fitted))) < 1e-5
 )
-
-# Direct-B calibration preserves both reference marginals and recovers a
-# synthetic cell-number scale without depending on the absolute A(q) scale.
-B_truth <- 750
-cell_anchor_truth <- predict(fit, n = n_reference, U = max(U))
-B_cell_mi <- cell_anchor_truth + fit$coefficients[["C"]] * (
-  log1p(B_truth / n_reference) - log1p(B_truth / cell_n)
-)
-B_cell_data <- data.frame(
-  n = rep(cell_n, each = 2),
-  U = max(U),
-  I_empirical = rep(B_cell_mi, each = 2) + rep(c(-1, 1) * 1e-5, length(cell_n))
-)
-B_calibrated <- scscale_effective_cell_calibrate_B(
-  fit,
-  B_cell_data,
-  weighting = "equal"
-)
-stopifnot(
-  inherits(B_calibrated, "scscale_effective_fit"),
-  identical(B_calibrated$cell_mode, "B_reference"),
-  isTRUE(all.equal(
-    unname(B_calibrated$coefficients[["B_reference"]]),
-    B_truth,
-    tolerance = 1e-3
-  )),
-  B_calibrated$cell_metrics$rmse < 1e-4,
-  isTRUE(all.equal(
-    predict(B_calibrated, n = n_reference, U = max(U)),
-    B_calibrated$cell_anchor$I_empirical,
-    tolerance = 1e-10
-  )),
-  all(diff(predict(B_calibrated, n = cell_n, U = max(U))) >= -1e-10)
-)

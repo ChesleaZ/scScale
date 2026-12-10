@@ -37,8 +37,8 @@ The default \code{1} evaluates sequentially.}
 }
 \description{
 Sample cells and sequencing depth, then compute fixed-rank empirical subspace
-MI for each \code{(n,U)} grid point.  This is the direct empirical counterpart
-to spike-model scaling workflows.
+MI for each \code{(n,U)} grid point. These measurements calibrate and validate
+the UMI-anchored effective model; this function does not fit a scaling law.
 }
 \value{
 A data frame with sampled \code{n}, requested \code{cell_sampling_rate},

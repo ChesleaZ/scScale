@@ -1,128 +1,59 @@
 # scScale
 
-`scScale` is a small R package for single-cell scaling-law analysis. It
-supports a calibrated Gaussian spike model and a separate direct empirical
-curve fit for matched RNA/ADT modalities.
+scScale fits two model families for single-cell scaling analysis:
 
-The canonical spike workflow separates calibration from evaluation:
+* **Spike model:** MP bulk calibration, BBP spike inversion, fixed-reference component calibration, and RNA-target information prediction. Use `scscale_fit()` for a spectrum, `scscale_spike_calibrate()` for measured component strengths, and `scscale_spike_fit()` for paired count matrices.
+* **Empirical model:** fit UMI, cell-number or batch-number information curves independently with `scscale_empirical_fit()`. No joint or sequential empirical calibration is needed.
 
-- `scscale_spike_fit()` performs all data-dependent work once: X and Y
-  spike fitting, rank selection, observed subspace alignment, reference
-  deattenuation, fixed-reference projections at each UMI depth, and per-spike
-  zero-anchored ordinary least-squares \(q(U)=bU\) fitting.
-- `scscale_cell_scaling()` evaluates \(I(n,1)\) from the saved fit.
-- `scscale_umi_scaling()` evaluates \(I(n_{\mathrm{ref}},\rho)\).
-- `scscale_joint_scaling()` evaluates the joint \(I(n,\rho)\) grid.
+## Reproduce Supplementary Figure S1
 
-All three scaling functions use the same stored \(q(U)\) depth trajectories
-and alignment parameters. Cell number enters only through
-\(c_X(n)=p_X/n\); the functions then compute \(\theta_X(n,U)\) and MI.
+The main example is the exact COMBAT donor H00067 subset: 4,000 cells and 2,000 fixed genes. It does not use T cells or reproduce Figure S2.
 
 ```r
 library(scScale)
-
-data(gse164378_3p_citeseq_hvg)
-x <- gse164378_3p_citeseq_hvg$rna_counts
-y <- gse164378_3p_citeseq_hvg$adt_counts
-
-fit <- scscale_spike_fit(x, y)
-
-fit$x$parameters
-fit$y$parameters
-fit$alignment$P
-fit$alignment$K
-
-cell <- scscale_cell_scaling(fit, n = c(500, 1000, 2000, 4000))
-umi <- scscale_umi_scaling(fit, sampling_rate = seq(0.1, 1, length.out = 50))
-joint <- scscale_joint_scaling(
-  fit,
-  n = c(500, 1000, 2000, 4000),
-  sampling_rate = c(0.2, 0.5, 1)
-)
+data(combat_s1)
+mp <- lapply(combat_s1$spectra, function(eigenvalues)
+  scscale_fit(eigenvalues, input = "eigenvalues", n = combat_s1$n,
+    p = combat_s1$p, fit_umi = FALSE, mp_max_iter = 300, mp_grid_n = 20000))
+q <- scscale_spike_calibrate(combat_s1$calibration)
+q[1:6, ]
 ```
 
-## External representations
+Expected ordinary, centered R² for the first six affine component fits:
+**0.986, 0.991, 0.928, 0.977, 0.984, 0.985**.
+The plotted quantity is fixed-reference **q**, not the covariance eigenvalue d.
+The bundled data contain the complete spectra and replicate component-calibration measurements, not raw expression counts. These inputs reproduce the RMT fitting step offline. The raw-data recipe in `inst/reproduce/combat-s1` records the exact cell selection, normalization, NumPy thinning seeds and fixed feature panel; it requires the source COMBAT h5ad file.
 
-PCA and pretrained embeddings use the same downstream scaling-law code. PCA
-is an adapter from count matrices; external methods supply cell-by-dimension
-matrices with cell IDs as row names.
+[COMBAT tutorial](https://ChesleaZ.github.io/scScale/tutorials/combat-s1.html)
+
+## Fit independent empirical laws
 
 ```r
-representation <- scscale_representation(
-  reference = embedding_full,
-  umi = embedding_by_umi,
-  umi_values = median_umi,
-  name = "scVI",
-  rank = 10,
-  rmt_dimension = 36601
-)
-
-umi_fit <- scscale_representation_umi_fit(
-  representation,
-  target = adt_counts,
-  target_rank = 12
-)
-
-cell_fit <- scscale_representation_cell_fit(
-  umi_fit,
-  cell_numbers = c(250, 500, 1000, 2000, 4000),
-  replicates = 50,
-  evaluation_cells = 5000
-)
+umi_fit <- scscale_empirical_fit(umi_observations, axis = "umi",
+  d = 10, n_reference = 10000, level_col = "rho", seed = 20260823,
+  control = list(maxit = 10000))
+cell_fit <- scscale_empirical_fit(cell_observations, axis = "cell")
+batch_fit <- scscale_empirical_fit(batch_observations, axis = "batch",
+  n_reference = 10000)
+cell_fit$metrics
+predict(cell_fit, c(1000, 4000, 16000))
 ```
 
-The matching PCA entry point is `scscale_pca_representation()`. It selects
-HVGs once from the reference counts and returns the same representation
-object, so both routes share empirical MI, UMI fitting, held-out CCA, and cell
-calibration.
+Supply `I_empirical` and the selected axis column (`U`, `n`, or `B`). Each call fits one method-target pair at fixed values of the other design variables. `level_col = "rho"` scores UMI R² across planned thinning-rate means; it does not change the optimizer's grouping by measured UMI.
 
-## Installation
+UMI uses the five-parameter effective recoverability law with its existing smooth signal floor. Cell number uses `I(n) = I_infinity - C * log1p(B/n)` with all three parameters free. Batch uses `I(B) = I_B1 - C_B * log1p(A_B*(B-1)/n_reference)` fitted to replicate observations. UMI and cell fits use inverse variance of the level mean when estimable, otherwise equal weights. R² is unweighted and centered, evaluated across level means; replicate R² is reported separately. Constant outcomes return `NA`, and negative R² is retained.
 
-Install the GitHub version with `remotes`:
+For batch correction, center each native RNA representation **before** subspace extraction and MI scoring:
 
 ```r
-install.packages("remotes")
-remotes::install_github("ChesleaZ/scScale")
+# Features/components in rows; matched cells in columns.
+corrected <- scscale_batch_center(rna_embedding, participant_id)
 ```
 
-or with `pak`:
+This subtracts each participant's feature means, equivalent to residualizing on a full categorical batch design. It removes between-participant biological means as well as technical offsets. Keep targets, cohorts and scoring ranks fixed when comparing before and after correction. Pass the resulting MI observations to the batch fitter; fitting a curve cannot itself correct an embedding.
 
-```r
-install.packages("pak")
-pak::pak("ChesleaZ/scScale")
-```
+## Diagnostics and migration
 
-## Tutorials
+Inspect `$diagnostics`, not just R². Cell curves near the inverse-n limit can fit well while C and B remain poorly identified. Batch fits without B=1 may not identify the one-batch intercept. The UMI asymptote can reach its imposed upper bound.
 
-The rendered tutorial and reference files are available on GitHub Pages:
-
-- [scScale tutorial index](https://chesleaz.github.io/scScale/)
-- [UMI-anchored effective fit](https://chesleaz.github.io/scScale/tutorials/gse164378-effective-scaling-fit.html)
-- [Empirical scaling fit](https://chesleaz.github.io/scScale/tutorials/gse164378-empirical-scaling-fit.html)
-- [Spike model fit](https://chesleaz.github.io/scScale/tutorials/gse164378-scscale-fit.html)
-- [UMI scaling fit](https://chesleaz.github.io/scScale/tutorials/gse164378-umi-scaling.html)
-- [Spike versus empirical fit](https://chesleaz.github.io/scScale/tutorials/gse164378-rna-adt-mi.html)
-
-The same examples are also installed with the package:
-
-```r
-library(scScale)
-tutorial_dir <- system.file("tutorials", package = "scScale")
-list.files(tutorial_dir, pattern = "\\.html$", full.names = TRUE)
-```
-
-## Example Data
-
-- `gse164378_3p_citeseq_hvg`: 4,000 matched 3' CITE-seq PBMC cells with 2,000
-  RNA HVGs and 228 ADT features.
-- `gse123025_myeloid_hvg`: 2,000 HVGs by 1,922 myeloid cells for a compact RNA
-  spike-model example.
-
-## Documentation
-
-```r
-system.file("doc/scScale-manual.pdf", package = "scScale")
-```
-
-The older eigenvalue-first API is kept locally under `local/legacy_scScale/`
-for provenance, but is no longer part of the GitHub package surface.
+The old `scscale_effective_cell_calibrate()` and `_B()` entry points are deprecated compatibility functions. Replace them with a fresh independent `axis = "cell"` call. `scscale_effective_fit()` remains the legacy UMI engine. Multidimensional *predictions* from the spike model remain supported; they are not joint empirical fits. Older CITE-seq tutorials are historical examples and are not the current manuscript reproduction workflow.

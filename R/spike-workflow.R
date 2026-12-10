@@ -64,40 +64,16 @@ scscale_fixed_residual_tau2 <- function(matrix, reference_vectors) {
   tau2
 }
 
-scscale_fit_umi_q_parameters <- function(calibration, reference_U) {
-  components <- sort(unique(calibration$component))
-  rows <- lapply(components, function(component) {
-    df <- calibration[calibration$component == component, , drop = FALSE]
-    keep <- is.finite(df$U) & is.finite(df$q_X)
-    df <- df[keep, , drop = FALSE]
-    if (nrow(df) < 2L) {
-      stop(
-        "At least two finite UMI calibration points are required per component.",
-        call. = FALSE
-      )
-    }
-    model <- stats::lm(q_X ~ 0 + U, data = df)
-    coefficients <- stats::coef(model)
-    intercept <- 0
-    slope <- unname(coefficients[["U"]])
-    if (!is.finite(slope)) slope <- 0
-    slope <- pmax(slope, 0)
-    r_squared <- summary(model)$r.squared
-    q_fit_reference <- slope * reference_U
-    data.frame(
-      component = component,
-      q_intercept_a = intercept,
-      q_slope_b = slope,
-      q_r_squared = r_squared,
-      q_fit_reference = q_fit_reference,
-      n_depth_observations = nrow(df),
-      umi_intercept_a = intercept,
-      umi_slope_b = slope,
-      umi_r_squared = r_squared,
-      n_umi_observations = nrow(df)
-    )
-  })
-  do.call(rbind, rows)
+scscale_fit_umi_q_parameters <- function(calibration, reference_U, through_origin = FALSE) {
+  if (!"sampling_rate" %in% names(calibration)) calibration$sampling_rate <- calibration$U
+  out <- scscale_spike_calibrate(calibration, level_col = "sampling_rate", through_origin = through_origin)
+  out$q_fit_reference <- pmax(out$q_intercept_a + out$q_slope_b * reference_U, 0)
+  out$n_depth_observations <- out$n_depths
+  out$umi_intercept_a <- out$q_intercept_a
+  out$umi_slope_b <- out$q_slope_b
+  out$umi_r_squared <- out$q_r_squared
+  out$n_umi_observations <- out$n_depths
+  out
 }
 
 scscale_spike_fit <- function(
@@ -112,10 +88,9 @@ scscale_spike_fit <- function(
   y_rank = NULL,
   x_force_spikes = FALSE,
   y_force_spikes = FALSE,
-  alignment_theta_floor = 1e-6,
-  alignment_max_singular = 1 - 1e-8,
   seed = 1,
   use_irlba = TRUE,
+  q_through_origin = FALSE,
   ...
 ) {
   matched_call <- match.call()
@@ -259,7 +234,8 @@ scscale_spike_fit <- function(
   rate_fit_summaries <- do.call(rbind, rate_fit_summaries)
   umi_parameters <- scscale_fit_umi_q_parameters(
     calibration,
-    reference_U = reference_U
+    reference_U = reference_U,
+    through_origin = q_through_origin
   )
 
   x_parameters <- data.frame(
@@ -287,22 +263,6 @@ scscale_spike_fit <- function(
     theta_infinity_ref = y_fit$theta_infinity[seq_len(r_Y)]
   )
 
-  theta_X_alignment_ref <- scscale_recoverability(
-    x_parameters$q_fit_reference,
-    c_X = x_fit$c_X
-  )
-  theta_Y_alignment_ref <- y_parameters$theta_ref
-  calibrated_alignment <- scscale_calibrate_reference_alignment(
-    P,
-    theta_X = theta_X_alignment_ref,
-    theta_Y = theta_Y_alignment_ref,
-    theta_floor = alignment_theta_floor,
-    max_singular = alignment_max_singular
-  )
-  P_sigma <- svd(P, nu = 0, nv = 0)$d
-  P_gamma <- pmin(pmax(P_sigma^2, 0), 1 - 1e-12)
-  reference_empirical_mi <- -0.5 * sum(log1p(-P_gamma))
-
   out <- list(
     call = matched_call,
     reference = list(
@@ -328,20 +288,8 @@ scscale_spike_fit <- function(
     ),
     alignment = list(
       P = P,
-      K = calibrated_alignment$K,
-      K_raw = calibrated_alignment$K_raw,
       r_X = r_X,
-      r_Y = r_Y,
-      theta_X_reference = theta_X_alignment_ref,
-      theta_Y_reference = theta_Y_alignment_ref,
-      theta_floor = calibrated_alignment$theta_floor,
-      max_singular = calibrated_alignment$max_singular,
-      singular_raw = calibrated_alignment$singular_raw,
-      singular_regularized = calibrated_alignment$singular_regularized,
-      singular_clipped = calibrated_alignment$singular_clipped,
-      reference_reconstruction_error = calibrated_alignment$reference_reconstruction_error,
-      reference_empirical_mi = reference_empirical_mi,
-      definition = "K = Theta_X,ref^(-1/2) P_obs Theta_Y,ref^(-1/2), with singular-value clipping"
+      r_Y = r_Y
     ),
     umi = list(
       sampling_rates = umi_sampling_rates,
@@ -349,9 +297,9 @@ scscale_spike_fit <- function(
       reference_U = reference_U,
       replicates = umi_replicates,
       parameters = umi_parameters,
-      formula = "q_X,k(U) = b_k * U",
-      fit_method = "ordinary least squares through the origin",
-      anchored_at_zero = TRUE,
+      formula = if (q_through_origin) "q_X,k(U) = b_k * U" else "q_X,k(U) = a_k + b_k * U",
+      fit_method = "ordinary least squares on equally weighted depth means",
+      zero_anchored = q_through_origin,
       anchored_at_full_depth = FALSE,
       component_tracking = "fixed full-depth reference feature directions",
       noise_estimator = "fixed full-depth residual subspace"
@@ -377,77 +325,14 @@ scscale_spike_fit <- function(
     theta_Y = ceiling$theta_Y,
     gamma = ceiling$gamma,
     I_infinity = ceiling$mi,
-    definition = "theta_X,k = 1 with fitted reference theta_Y,k and calibrated latent alignment K"
+    definition = "theta_X,k = 1 with fitted reference theta_Y,k and fixed alignment P"
   )
   out$reference_state <- scscale_spike_state(
     out,
     n = out$reference$n,
     sampling_rate = 1
   )
-  out$alignment$reference_model_mi <- out$reference_state$I_theory
-  out$alignment$reference_mi_difference <- (
-    out$reference_state$I_theory - out$alignment$reference_empirical_mi
-  )
   out
-}
-
-scscale_calibrate_reference_alignment <- function(
-  P,
-  theta_X,
-  theta_Y,
-  theta_floor = 1e-6,
-  max_singular = 1 - 1e-8
-) {
-  P <- as_dense_matrix(P)
-  r_X <- min(nrow(P), length(theta_X))
-  r_Y <- min(ncol(P), length(theta_Y))
-  if (r_X < 1L || r_Y < 1L) {
-    stop("P and both theta vectors must be non-empty.", call. = FALSE)
-  }
-  if (!is.finite(theta_floor) || theta_floor <= 0 || theta_floor > 1) {
-    stop("theta_floor must be in (0, 1].", call. = FALSE)
-  }
-  if (!is.finite(max_singular) || max_singular <= 0 || max_singular > 1) {
-    stop("max_singular must be in (0, 1].", call. = FALSE)
-  }
-
-  P_use <- P[seq_len(r_X), seq_len(r_Y), drop = FALSE]
-  theta_X_use <- pmin(pmax(theta_X[seq_len(r_X)], theta_floor), 1)
-  theta_Y_use <- pmin(pmax(theta_Y[seq_len(r_Y)], theta_floor), 1)
-  K_raw <- sweep(P_use, 1L, sqrt(theta_X_use), "/")
-  K_raw <- sweep(K_raw, 2L, sqrt(theta_Y_use), "/")
-
-  decomposition <- svd(K_raw)
-  singular_regularized <- pmin(decomposition$d, max_singular)
-  K <- sweep(
-    decomposition$u,
-    2L,
-    singular_regularized,
-    "*"
-  ) %*% t(decomposition$v)
-  dimnames(K) <- dimnames(P_use)
-  dimnames(K_raw) <- dimnames(P_use)
-
-  P_reconstructed <- sweep(K, 1L, sqrt(theta_X_use), "*")
-  P_reconstructed <- sweep(P_reconstructed, 2L, sqrt(theta_Y_use), "*")
-
-  list(
-    K = K,
-    K_raw = K_raw,
-    P_reconstructed = P_reconstructed,
-    theta_X = theta_X_use,
-    theta_Y = theta_Y_use,
-    theta_floor = theta_floor,
-    max_singular = max_singular,
-    singular_raw = decomposition$d,
-    singular_regularized = singular_regularized,
-    singular_clipped = decomposition$d > max_singular,
-    reference_reconstruction_error = sqrt(sum((P_reconstructed - P_use)^2))
-  )
-}
-
-scscale_spike_alignment_matrix <- function(fit) {
-  fit$alignment$K %||% fit$alignment$P
 }
 
 scscale_check_spike_fit <- function(fit) {
@@ -459,13 +344,13 @@ scscale_check_spike_fit <- function(fit) {
 
 scscale_spike_infinity <- function(fit, eps = 1e-12) {
   scscale_check_spike_fit(fit)
-  K <- scscale_spike_alignment_matrix(fit)
-  theta_X <- rep(1, nrow(K))
-  theta_Y <- fit$y$parameters$theta_ref[seq_len(ncol(K))]
+  P <- fit$alignment$P
+  theta_X <- rep(1, nrow(P))
+  theta_Y <- fit$y$parameters$theta_ref[seq_len(ncol(P))]
   details <- scscale_low_rank_mi(
     theta_X,
     theta_Y,
-    P = K,
+    P = P,
     eps = eps
   )
   list(
@@ -504,7 +389,7 @@ scscale_spike_state <- function(fit, n, sampling_rate, eps = 1e-12) {
   details <- scscale_low_rank_mi(
     theta_X,
     theta_Y,
-    P = scscale_spike_alignment_matrix(fit),
+    P = fit$alignment$P,
     eps = eps
   )
 
@@ -521,7 +406,6 @@ scscale_spike_state <- function(fit, n, sampling_rate, eps = 1e-12) {
     theta_X_infinity = theta_X_infinity,
     theta_Y_infinity = theta_Y_infinity,
     P = fit$alignment$P,
-    K = scscale_spike_alignment_matrix(fit),
     gamma = details$gamma,
     gamma_infinity = ceiling$gamma,
     I_theory = details$mi,
@@ -565,6 +449,15 @@ scscale_cell_scaling <- function(fit = NULL, n = NULL, ..., q_X = NULL) {
     out <- scscale_spike_grid(fit, n = n, sampling_rate = 1)
     return(out)
   }
+  if (inherits(fit, "scscale_effective_fit")) {
+    if (is.null(n)) stop("n is required.", call. = FALSE)
+    return(stats::predict(
+      fit,
+      n = n,
+      U = fit$U_reference,
+      type = "all"
+    ))
+  }
 
   legacy_input <- fit %||% q_X
   dots <- list(...)
@@ -599,6 +492,24 @@ scscale_umi_scaling <- function(
     out$U <- out$sampling_rate * fit$reference$median_umi_per_cell_X
     return(out)
   }
+  if (inherits(fit, "scscale_effective_fit")) {
+    if (!is.null(sampling_rate) && !is.null(U)) {
+      stop("Provide only one of sampling_rate or U.", call. = FALSE)
+    }
+    if (is.null(sampling_rate) && is.null(U)) {
+      U <- fit$calibration$U
+    } else if (!is.null(sampling_rate)) {
+      U <- as.numeric(sampling_rate) * fit$U_reference
+    }
+    out <- stats::predict(
+      fit,
+      n = fit$n_reference,
+      U = U,
+      type = "all"
+    )
+    out$sampling_rate <- out$U / fit$U_reference
+    return(out)
+  }
 
   legacy_counts <- fit %||% counts
   dots <- list(...)
@@ -619,6 +530,19 @@ scscale_joint_scaling <- function(
   U = NULL,
   eps = 1e-12
 ) {
+  if (inherits(fit, "scscale_effective_fit")) {
+    if (!is.null(sampling_rate) && !is.null(U)) {
+      stop("Provide only one of sampling_rate or U.", call. = FALSE)
+    }
+    if (is.null(sampling_rate) && is.null(U)) {
+      U <- fit$calibration$U
+    } else if (!is.null(sampling_rate)) {
+      U <- as.numeric(sampling_rate) * fit$U_reference
+    }
+    out <- stats::predict(fit, n = n, U = U, type = "all")
+    out$sampling_rate <- out$U / fit$U_reference
+    return(out)
+  }
   scscale_check_spike_fit(fit)
   if (!is.null(sampling_rate) && !is.null(U)) {
     stop("Provide only one of sampling_rate or U.", call. = FALSE)

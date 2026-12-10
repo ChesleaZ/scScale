@@ -1,0 +1,110 @@
+---
+title: "scScale: COMBAT RMT reproduction and independent empirical fits"
+output:
+  html_document:
+    toc: true
+    self_contained: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=TRUE,fig.width=8,fig.height=4)
+library(scScale)
+data(combat_s1)
+```
+
+## Scope and frozen sample
+
+This example reproduces the RMT fitting calculations behind Supplementary Figure S1 using COMBAT donor H00067: 4,000 fixed cells and 2,000 fixed genes. Figure S2 and T cells are outside this demonstration.
+
+The package bundles complete spectra and replicate component-calibration measurements. **It does not bundle raw expression counts.** Thus the example runs offline from the fitting inputs. The separate `inst/reproduce/combat-s1/prepare.py` recipe starts from the source COMBAT h5ad file and reconstructs those inputs with the recorded seeds and feature identities.
+
+All RNA genes contribute to CP10K normalization and to the UMI-depth axis, before selecting the fixed 2,000 genes. Each thinned matrix is log1p transformed, centered and divided by sample SD. The covariance uses divisor n. This example has no batch correction.
+
+## Spike model: MP bulk fits
+
+```{r spectra}
+fits <- lapply(combat_s1$spectra, function(e)
+  scscale_fit(e, input="eigenvalues", n=combat_s1$n, p=combat_s1$p,
+    fit_umi=FALSE, mp_max_iter=300, mp_grid_n=20000))
+summary <- do.call(rbind,lapply(seq_along(fits),function(i) {
+  f <- fits[[i]]
+  data.frame(depth=names(fits)[i],tau2=f$bulk$tau2,
+    upper_edge=f$bulk$lambda_plus,spikes=length(f$bulk$spike_index))
+}))
+knitr::kable(summary,digits=6)
+stopifnot(max(abs(summary$tau2-combat_s1$expected_spectra$tau2))<1e-7)
+stopifnot(identical(summary$spikes,as.integer(combat_s1$expected_spectra$K)))
+```
+
+The selected example depths are 280, 987 and 2,823.5 median total RNA UMIs/cell (the last rounds to 2,824). The fitted MP noise variance is separate from the fixed-reference residual variance used below.
+
+```{r spectra-plot, fig.height=3}
+par(mfrow=c(1,3),mar=c(4,4,3,1))
+for (i in seq_along(fits)) {
+  f <- fits[[i]]
+  plot(seq_along(f$spectrum$eigenvalue),f$spectrum$eigenvalue,log="y",
+       pch=16,cex=.3,col="#28789B",xlab="Eigenvalue rank",ylab="Eigenvalue",
+       main=names(fits)[i])
+  abline(h=f$bulk$lambda_plus,lty=2,col="#CB7733")
+}
+```
+
+## Spike model: component-depth calibration
+
+Use ten fixed full-depth loading directions. For each depth, q is the positive part of projected variance divided by fixed-reference residual variance minus one. These are **q values, not covariance eigenvalues**. Average the three thinning draws at each planned rate, with the full-depth endpoint included once. Fit q = a + b U to all seven equally weighted depth means. Components 1–6 are displayed in full-depth order, without selecting for fit quality.
+
+```{r q-fit}
+q <- scscale_spike_calibrate(combat_s1$calibration)
+knitr::kable(q[1:6,],digits=6)
+stopifnot(max(abs(q$q_r_squared[1:6]-combat_s1$expected_components$r2))<1e-10)
+```
+
+```{r q-plot}
+colors <- c("#28789B","#CB7733","#318C77","#8870A5","#B29A36","#BA637D")
+z <- aggregate(cbind(U,q_X)~component+fraction,combat_s1$calibration,mean)
+plot(range(z$U),range(z$q_X[z$component<=6]),type="n",
+     xlab="Median total RNA UMIs/cell",ylab="Fixed-reference q")
+for(k in 1:6) {
+  d <- z[z$component==k,]
+  points(d$U,d$q_X,pch=k,col=colors[k])
+  abline(q$q_intercept_a[k],q$q_slope_b[k],col=colors[k])
+}
+legend("topleft",paste("Component",1:6),col=colors,pch=1:6,lty=1,bty="n",ncol=2)
+```
+
+R² is ordinary centered R² across the seven depth means. These are in-sample diagnostics, not validation on new donors. The paired-count `scscale_spike_fit()` also defaults to affine component calibration. Set `q_through_origin=TRUE` only when a zero-intercept assumption is intended. Paired-count fits do not automatically reproduce this example's fixed feature panel, all-RNA normalization or NumPy thinning draws.
+
+## Empirical model: fit each axis independently
+
+The following small synthetic example demonstrates the interface; it is not a claim about COMBAT information scores.
+
+```{r empirical}
+cell_data <- data.frame(n=c(250,500,1000,2000,4000,8000,16000))
+cell_data$I_empirical <- 3.4-.65*log1p(180/cell_data$n)
+cell <- scscale_empirical_fit(cell_data,axis="cell")
+cell$metrics
+coef(cell)
+predict(cell,c(500,5000,50000))
+```
+
+For measured information curves, fit each method-target pair separately:
+
+```{r independent-api, eval=FALSE}
+umi <- scscale_empirical_fit(umi_data,axis="umi",d=10,n_reference=10000,
+  level_col="rho",seed=20260823,control=list(maxit=10000))
+cell <- scscale_empirical_fit(cell_data,axis="cell")
+# Center native RNA features/components within participants before computing MI.
+corrected <- scscale_batch_center(rna_embedding,participant_id)
+# Recompute MI with the same targets, matched cells and scoring ranks.
+batch <- scscale_empirical_fit(corrected_batch_mi,axis="batch",n_reference=10000)
+```
+
+There is no UMI-derived cell anchor and no transferred coefficient. UMI retains the five-parameter effective recoverability law with a smooth signal floor. Cell number uses three free parameters in I(n)=I_infinity−C log(1+B/n). Batch uses three positive parameters in I(B)=I_B1−C_B log(1+A_B(B−1)/n_reference).
+
+UMI and cell fits use inverse variance of the level mean when estimable, otherwise equal weights; batch fits use all replicate observations. `$metrics$r_squared` is centered, unweighted R² across level means; `$metrics$replicate_r_squared` is separate. `level_col` changes scoring groups only. Always inspect `$diagnostics`: a high R² can coexist with poorly identified coefficients, especially near the inverse-n cell limit or the large-A_B batch limit.
+
+## Runtime
+
+```{r session}
+sessionInfo()
+```

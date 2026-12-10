@@ -9,18 +9,22 @@
 \alias{print.scscale_effective_fit}
 \title{Fit a UMI-Anchored Effective Scaling Model}
 \description{
+Legacy UMI engine and deprecated sequential calibration helpers. For new analyses use \code{scscale_empirical_fit()} with independent axes. The sequential helpers are retained only for compatibility.
+
 Fits the five-parameter effective model
 \eqn{(I_\infty,C,\theta_Y,a,b)} to empirical UMI-scaling mutual information.
 The nonlinear optimizer varies only \eqn{(\theta_Y,a,b)}. At every objective
 evaluation, \eqn{(I_\infty,C)} are solved by constrained weighted least
-squares. An optional sixth parameter, \eqn{\gamma}, calibrates cell-number
-scaling around the fixed reference count without changing the UMI fit.
+squares. An optional sixth parameter calibrates cell-number scaling without
+changing the five UMI-fit coefficients. The held-out representation workflow
+estimates \eqn{B_{ref}} directly; the same-sample calibration estimates
+\eqn{\gamma}.
 }
 \usage{
 scscale_effective_fit(
   data,
-  d,
-  n_reference,
+  d = NULL,
+  n_reference = NULL,
   U_reference = NULL,
   U_col = "U",
   mi_col = "I_empirical",
@@ -75,8 +79,10 @@ scscale_effective_mi(
   \item{data}{A data frame containing UMI levels and empirical MI observations.
   For cell calibration, it contains cell-number and empirical MI observations.
   Replicate rows at the same level are summarized automatically.}
-  \item{d}{Fixed representation dimension.}
-  \item{n_reference}{Cell number used for the UMI calibration experiment.}
+  \item{d}{Fixed representation dimension. Inferred when \code{data} is an
+  \code{scscale_representation_mi_grid}.}
+  \item{n_reference}{Cell number used for the UMI calibration experiment.
+  Inferred from a representation MI grid.}
   \item{U_reference}{Reference depth used for cell-number prediction. Defaults
   to the largest observed UMI level.}
   \item{U_col,mi_col}{Names of the UMI and empirical MI columns.}
@@ -85,8 +91,8 @@ scscale_effective_mi(
   \item{n_col}{Name of the cell-number column.}
   \item{gamma_bounds}{Two nonnegative values bounding the one-dimensional
   optimization of \eqn{\gamma}.}
-  \item{B_bounds}{Two increasing positive values bounding the direct
-  reference-scale optimization.}
+  \item{B_bounds}{Two positive values bounding the one-dimensional
+  optimization of \eqn{B_{ref}}.}
   \item{start}{Optional list containing starting values for
   \code{theta_Y}, \code{a}, and \code{b}.}
   \item{n_starts}{Number of nonlinear optimization starts. One is the default.}
@@ -129,23 +135,41 @@ I(n,U)=I_\infty-C\log\left[
 \right].
 }
 Only UMI-scaling observations at \code{n_reference} enter the initial fit.
+For an \code{scscale_representation_mi_grid}, rows marked \code{"umi"} or
+\code{"both"} are selected automatically. Cell calibration similarly selects
+rows marked \code{"cell"} or \code{"both"}.
 \code{scscale_effective_cell_calibrate()} holds those five parameters fixed and
 estimates only \eqn{\gamma} from cell-number observations, using
 \deqn{
-A_n(U)=\frac{\theta_Y d}
-{q(U)\{q(U)+1\}\{1-\theta_Yq(U)/(q(U)+1)\}},
+A_n(n,U)=\frac{\theta_Y d}
+{q(n,U)\{q(n,U)+1\}\{1-\theta_Yq(n,U)/(q(n,U)+1)\}},
 }
-and replacing \eqn{A_n(U)} by \eqn{\gamma A_n(U)} in the cell-number
+and replacing \eqn{A_n(n,U)} by \eqn{\gamma A_n(n,U)} in the cell-number
 law. With \eqn{I_0} denoting the empirical MI at the observed reference point
 \eqn{(n_0,U_0)}, the prediction is
 \deqn{
 I_\gamma(n,U)=I_0+C
-\log\left\{\frac{1+\gamma A_n(U)/n_0}{1+\gamma A_n(U)/n}\right\}.
+\log\left\{\frac{1+\gamma A_n(n,U)/n_0}{1+\gamma A_n(n,U)/n}\right\}.
 }
 The five UMI-fit parameters are held fixed and only \eqn{\gamma} is estimated.
 The empirical anchor is observed rather than fitted, so it adds no free
 parameter. No BBP indicator or additional gate is applied to the cell-number
 correction.
+
+For held-out representation MI, \code{scscale_effective_cell_calibrate_B()}
+uses the largest disjoint training set as \eqn{n_0}, preserves the original
+UMI experiment cell count in \code{umi_n_reference}, and estimates only
+\eqn{B_{ref}}. Let \eqn{q_r=q(U)/q(U_0)} and
+\eqn{h=(1-\theta_Y)q(U_0)}. The depth-dependent cell scale and prediction are
+\deqn{
+B(U)=B_{ref}\frac{1+h}{q_r(1+hq_r)},
+}
+\deqn{
+I_B(n,U)=I_0(U)+C\left\{\log[1+B(U)/n_0]-\log[1+B(U)/n]\right\}.
+}
+The five UMI coefficients remain fixed, and the empirical held-out value at
+\eqn{n_0} supplies the anchor offset. Inverse-variance weighting is recommended
+when replicate measurements are available.
 }
 \value{
 \code{scscale_effective_fit()} returns an object containing coefficients,
@@ -153,12 +177,13 @@ the summarized calibration data, fit metrics, and optimization diagnostics.
 \code{scscale_effective_cell_calibrate()} returns the same object with
 \code{gamma}, the empirical and theoretical values in \code{cell_anchor},
 cell calibration data, and cell fit metrics added.
-\code{scscale_effective_cell_calibrate_B()} instead estimates one nonnegative
-direct reference scale, \code{B_reference}, while retaining the empirical
-anchor and fixed UMI-fit parameters.
+\code{scscale_effective_cell_calibrate_B()} returns the same object with
+\code{B_reference}, held-out split metadata when available, the empirical
+cell anchor, and cell fit metrics added.
 \code{predict()} returns fitted MI values or a data frame containing
-\code{n}, \code{U}, \code{q_linear}, \code{q}, \code{theta_X}, \code{A_n}, \code{n_BBP},
-and \code{I_fitted}.
+\code{n}, \code{U}, and \code{I_fitted}, together with either the
+\code{B_U} held-out calibration quantities or the same-sample calibration
+quantities.
 }
 \examples{
 U <- c(100, 200, 400, 800, 1600, 3200)

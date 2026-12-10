@@ -85,69 +85,13 @@
 <body>
   <main>
     <h1>scScale</h1>
-    <p>Fit empirical or spike-model scaling laws for matched single-cell modalities.</p>
-
-    <h2>Tutorials</h2>
-    <div class="links">
-      <a href="tutorials/gse164378-effective-scaling-fit.html">
-        UMI-Anchored Effective Fit
-        <span>Anchor the cell-number law to a fitted UMI-scaling curve.</span>
-      </a>
-      <a href="tutorials/gse164378-empirical-scaling-fit.html">
-        Empirical Scaling Fit
-        <span>Fit cell-number, UMI-depth, and joint curves directly from sampled MI.</span>
-      </a>
-      <a href="tutorials/gse164378-scscale-fit.html">
-        Spike Model Fit
-        <span>Fit the Gaussian spike model and inspect its spectrum.</span>
-      </a>
-      <a href="tutorials/gse164378-umi-scaling.html">
-        UMI Scaling Fit
-        <span>Estimate and visualize RNA scaling across UMI depths.</span>
-      </a>
-      <a href="tutorials/gse164378-rna-adt-mi.html">
-        Spike vs Empirical Fit
-        <span>Compare UMI, cell-number, and joint MI scaling side by side.</span>
-      </a>
-    </div>
-
-    <h2>Quick Tutorial: Empirical Fit</h2>
-    <pre><code>library(scScale)
-data(gse164378_3p_citeseq_hvg)
-X &lt;- gse164378_3p_citeseq_hvg$rna_counts
-Y &lt;- gse164378_3p_citeseq_hvg$adt_counts
-n_grid &lt;- c(500, 1000, 2000, 4000)
-rates &lt;- c(0.25, 0.5, 0.75, 1)
-
-fit &lt;- scscale_empirical_scaling_fit(
-  X, Y,
-  n_grid = n_grid,
-  sampling_rates = rates,
-  r = 12
-)
-
-umi &lt;- scscale_predict_empirical_umi(fit, sampling_rate = rates)
-cells &lt;- scscale_predict_empirical_cell(fit, n = n_grid)
-joint &lt;- scscale_predict_empirical_joint(fit, n = n_grid, sampling_rate = rates)</code></pre>
-
-    <h2>Quick Tutorial: Spike Model</h2>
-    <pre><code>library(scScale)
-data(gse164378_3p_citeseq_hvg)
-X &lt;- gse164378_3p_citeseq_hvg$rna_counts
-Y &lt;- gse164378_3p_citeseq_hvg$adt_counts
-n_grid &lt;- c(500, 1000, 2000, 4000)
-rates &lt;- c(0.25, 0.5, 0.75, 1)
-
-fit &lt;- scscale_spike_fit(
-  X, Y,
-  umi_sampling_rates = rates,
-  x_rank = 12,
-  y_rank = 12
-)
-
-umi &lt;- scscale_umi_scaling(fit, sampling_rate = rates)
-cells &lt;- scscale_cell_scaling(fit, n = n_grid)
-joint &lt;- scscale_joint_scaling(fit, n = n_grid, sampling_rate = rates)</code></pre>
+    <p>Two model families: spike models and independently fitted empirical scaling laws.</p>
+    <h2>Current manuscript example</h2>
+    <div class="links"><a href="tutorials/combat-s1.html">COMBAT: reproduce Figure S1
+    <span>4,000 cells, frozen spectra, affine component fits and independent empirical laws. No S2 demonstration.</span></a></div>
+    <p>The tutorial runs offline from frozen spectral and calibration inputs. The package also provides the raw-data reconstruction recipe.</p>
+    <h2>Reference</h2><p><a href="scScale-manual.pdf">Package manual</a> · <a href="https://github.com/ChesleaZ/scScale">Source and installation</a></p>
+    <h2>Historical examples</h2><p>Earlier CITE-seq tutorials use superseded sequential calibration and are retained as historical records. Use the COMBAT tutorial for the current API.</p>
   </main>
 </body>
 </html>

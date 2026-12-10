@@ -127,7 +127,7 @@ scscale_fit <- function(
         reference_U = umi_reference_U,
         intercept = umi_linear_intercept,
         slope = umi_linear_slope,
-        r = sum(object$spikes$is_spike),
+        r = object$r,
         theta_Y = if (is.null(target_fit)) NULL else target_fit$theta_X,
         clamp_rate = umi_clamp_rate
       )
@@ -136,7 +136,7 @@ scscale_fit <- function(
         x,
         U_grid = U_grid,
         sampling_rates = sampling_rates,
-        r = sum(object$spikes$is_spike),
+        r = object$r,
         target_depth = target_depth,
         count_transform = count_transform,
         center = center,
