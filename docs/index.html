@@ -3,95 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>scScale Tutorials</title>
+  <title>scScale</title>
   <style>
-    :root {
-      color-scheme: light;
-      --text: #17202a;
-      --muted: #596779;
-      --border: #d8dee8;
-      --bg: #ffffff;
-      --link: #075fb8;
-      --code-bg: #f6f8fb;
-    }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.55;
-    }
-    main {
-      max-width: 860px;
-      margin: 48px auto;
-      padding: 0 24px;
-    }
-    h1 {
-      margin: 0 0 10px;
-      font-size: 2.2rem;
-      line-height: 1.15;
-    }
-    p {
-      margin: 0 0 24px;
-      color: var(--muted);
-    }
-    h2 {
-      margin: 34px 0 10px;
-      font-size: 1.25rem;
-    }
-    .links {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-      margin: 26px 0 12px;
-    }
-    .links a {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px 16px;
-    }
-    pre {
-      margin: 16px 0 24px;
-      padding: 16px;
-      overflow-x: auto;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--code-bg);
-      color: var(--text);
-      font-size: 0.92rem;
-      line-height: 1.45;
-    }
-    code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-    a {
-      display: block;
-      padding: 18px 0;
-      color: var(--link);
-      text-decoration: none;
-      font-weight: 650;
-    }
-    a:hover {
-      text-decoration: underline;
-    }
-    span {
-      display: block;
-      margin-top: 3px;
-      color: var(--muted);
-      font-weight: 400;
-    }
+    body { margin: 0; color: #17202a; background: #fff; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; }
+    main { max-width: 720px; margin: 64px auto; padding: 0 24px; }
+    h1 { margin: 0 0 12px; font-size: 2.4rem; }
+    p { margin: 0 0 24px; }
+    a { color: #075fb8; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    pre { padding: 16px; background: #f6f8fb; overflow-x: auto; border-radius: 6px; }
   </style>
 </head>
 <body>
   <main>
     <h1>scScale</h1>
-    <p>Two model families: spike models and independently fitted empirical scaling laws.</p>
-    <h2>Current manuscript example</h2>
-    <div class="links"><a href="tutorials/combat-s1.html">COMBAT: reproduce Figure S1
-    <span>4,000 cells, frozen spectra, affine component fits and independent empirical laws. No S2 demonstration.</span></a></div>
-    <p>The tutorial runs offline from frozen spectral and calibration inputs. The package also provides the raw-data reconstruction recipe.</p>
-    <h2>Reference</h2><p><a href="scScale-manual.pdf">Package manual</a> · <a href="https://github.com/ChesleaZ/scScale">Source and installation</a></p>
-    <h2>Historical examples</h2><p>Earlier CITE-seq tutorials use superseded sequential calibration and are retained as historical records. Use the COMBAT tutorial for the current API.</p>
+    <p>Fit spike and empirical scaling laws for single-cell data.</p>
+    <h2>Installation</h2>
+    <pre><code>install.packages("remotes")
+remotes::install_github("ChesleaZ/scScale")</code></pre>
+    <nav aria-label="Resources">
+      <a href="tutorials/combat-s1.html"><strong>Tutorial</strong></a>
+    </nav>
   </main>
 </body>
 </html>
