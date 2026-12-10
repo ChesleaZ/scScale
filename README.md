@@ -7,4 +7,4 @@ install.packages("remotes")
 remotes::install_github("ChesleaZ/scScale")
 ```
 
-[**Tutorial**](https://ChesleaZ.github.io/scScale/tutorials/combat-s1.html)
+[**Tutorial**](https://ChesleaZ.github.io/scScale/tutorials/combat-s1.html) · [**Documentation**](https://ChesleaZ.github.io/scScale/scScale-manual.pdf)
