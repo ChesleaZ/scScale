@@ -357,6 +357,19 @@ scscale_effective_fit <- function(
   values <- vapply(optimizations, function(x) x[["value"]], numeric(1))
   best_index <- which.min(values)
   optimization <- optimizations[[best_index]]
+  initial_convergence <- optimization$convergence
+  retry_method <- NA_character_
+  if (optimization$convergence != 0L) {
+    # A degenerate Nelder-Mead simplex can occur on a flat shape-parameter surface.
+    # Refine the same profiled objective from its best point; never accept a worse fit.
+    retry <- stats::optim(optimization$par, evaluate, method="BFGS",
+      control=list(maxit=20000L,reltol=1e-12))
+    if (retry$convergence == 0L && is.finite(retry$value) &&
+        retry$value <= optimization$value + 1e-12*max(1,abs(optimization$value))) {
+      optimization <- retry
+      retry_method <- "BFGS from best Nelder-Mead solution"
+    }
+  }
   fit_details <- evaluate(optimization$par, details = TRUE)
   if (is.null(fit_details)) {
     stop("Effective scaling optimization did not produce a finite fit.", call. = FALSE)
@@ -408,6 +421,8 @@ scscale_effective_fit <- function(
     metrics = metrics,
     optimization = list(
       convergence = optimization$convergence,
+      initial_convergence = initial_convergence,
+      retry_method = retry_method,
       message = optimization$message,
       value = optimization$value,
       counts = optimization$counts,

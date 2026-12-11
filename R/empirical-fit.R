@@ -4,11 +4,13 @@ scscale_r_squared <- function(y, fitted) {
   if (sst <= tolerance) NA_real_ else 1 - sum((y - fitted)^2) / sst
 }
 
-scscale_empirical_fit <- function(data, axis = c("umi", "cell"),
+scscale_empirical_fit <- function(data, axis = c("umi", "cell", "batch"),
   x_col = NULL, mi_col = "I_empirical", level_col = NULL,
   d = NULL, n_reference = NULL, weighting = NULL,
   n_starts = NULL, seed = 1, B_bounds = c(1e-12, 1e12), ...) {
   axis <- match.arg(axis)
+  if (axis == "batch") return(scscale_batch_fit_wrapper(data, x_col, mi_col,
+    level_col, n_reference, weighting, n_starts, ...))
   if (is.null(x_col)) x_col <- if (axis == "umi") "U" else "n"
   data <- as.data.frame(data)
   required <- c(x_col, mi_col, level_col)
@@ -95,12 +97,13 @@ scscale_empirical_fit <- function(data, axis = c("umi", "cell"),
 predict.scscale_empirical_fit <- function(object, newdata, ...) {
   x <- if (is.data.frame(newdata)) newdata[[object$x_col]] else newdata
   if (!is.numeric(x) || !length(x) || any(!is.finite(x)) ||
-      any(x < if (object$axis == "umi") 0 else .Machine$double.xmin))
+      any(x < switch(object$axis, umi=0, cell=.Machine$double.xmin, batch=1)))
     stop("Supply valid numeric prediction values or the fitted axis column.", call. = FALSE)
   cf <- as.list(object$coefficients)
   unname(switch(object$axis,
     umi = do.call(scscale_effective_mi, c(list(n=object$n_reference,U=x,d=object$d),cf)),
-    cell = cf$I_infinity-cf$C*log1p(cf$B/x)))
+    cell = cf$I_infinity-cf$C*log1p(cf$B/x),
+    batch = scscale_empirical_batch_curve(x,object$n_reference,cf$I_B1,cf$C_B,cf$A_B)))
 }
 
 coef.scscale_empirical_fit <- function(object, ...) object$coefficients
@@ -111,3 +114,38 @@ print.scscale_empirical_fit <- function(x, ...) {
   invisible(x)
 }
 
+
+# Batch centering is applied to representations before computing these scores.
+scscale_batch_fit_wrapper <- function(data, x_col, mi_col, level_col,
+    n_reference, weighting, n_starts, ...) {
+  if(is.null(x_col)) x_col <- "B"
+  if(is.null(n_starts)) n_starts <- 24L
+  if(!is.null(weighting) && !identical(weighting,"equal"))
+    stop("Batch fits use equal replicate weights.",call.=FALSE)
+  z <- as.data.frame(data)
+  if(!all(c(x_col,mi_col) %in% names(z)) || !is.numeric(z[[x_col]]) ||
+     !is.numeric(z[[mi_col]]) || any(!is.finite(z[[x_col]])) ||
+     any(!is.finite(z[[mi_col]])) || any(z[[x_col]] < 1)) stop("Supply finite numeric batch counts and scores.",call.=FALSE)
+  if(!is.null(level_col) && (!level_col %in% names(z) || anyNA(z[[level_col]]) ||
+     !identical(z[[level_col]],z[[x_col]])))
+    stop("Batch scoring groups must be the batch counts.",call.=FALSE)
+  engine <- scscale_fit_batch_internal(z,B_col=x_col,mi_col=mi_col,
+    n=n_reference,n_starts=n_starts,...)
+  out <- structure(list(axis="batch",coefficients=engine$coefficients,x_col=x_col,
+    n_reference=n_reference,d=NULL,weighting="equal_replicate",variance_floor=NA_real_,
+    diagnostics=c(list(convergence=engine$convergence),engine$identifiability),
+    engine=engine,call=match.call()),class="scscale_empirical_fit")
+  out$calibration <- do.call(rbind,lapply(split(z,z[[x_col]]),function(b)
+    data.frame(x=b[[x_col]][1],I_mean=mean(b[[mi_col]]),
+      I_variance=if(nrow(b)>1) stats::var(b[[mi_col]])/nrow(b) else NA_real_,
+      n_replicates=nrow(b),weight=nrow(b))))
+  out$calibration <- out$calibration[order(out$calibration$x),]
+  out$calibration$I_fitted <- stats::predict(out,out$calibration$x)
+  out$calibration$residual <- out$calibration$I_mean-out$calibration$I_fitted
+  out$scoring <- out$calibration[,c("x","I_mean","I_fitted")]
+  out$metrics <- data.frame(r_squared=scscale_r_squared(out$scoring$I_mean,out$scoring$I_fitted),
+    rmse=sqrt(mean(out$calibration$residual^2)),n_levels=nrow(out$calibration),
+    replicate_r_squared=scscale_r_squared(z[[mi_col]],stats::predict(out,z[[x_col]])),
+    weighted_rss=engine$objective)
+  out
+}

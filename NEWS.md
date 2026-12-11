@@ -1,3 +1,10 @@
+# scScale 0.1.1
+
+- Support the batch law through the existing `scscale_empirical_fit(axis = "batch")` API; score inputs must already reflect batch-wise centering.
+- Retain independent UMI and cell-number fitting, with no joint or sequential fit.
+- Refine degenerate UMI Nelder–Mead solutions with a same-objective BFGS retry.
+- Add batch fitting tests and retain the five-function public API and existing tutorial.
+
 # scScale 0.1.0
 
 - Keep the five functions used by the current tutorial as the public API.
