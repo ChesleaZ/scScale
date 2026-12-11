@@ -1,3 +1,7 @@
+# scScale 0.2.1
+
+- Select the best converged UMI start and accept refinement only when it converges. This prevents degenerate boundary refinements from replacing valid solutions. Equations and parameter bounds are unchanged.
+
 # scScale 0.2.0
 
 - Empirical fits now implement manuscript Equations 2--4 directly: cell and batch have three parameters; UMI has four, including D.

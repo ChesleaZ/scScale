@@ -93,11 +93,13 @@ scscale_empirical_fit <- function(data, axis = c("umi", "cell", "batch"),
     starts <- starts[unique(round(seq(1,nrow(starts),length.out=n_starts))),,drop=FALSE]
     fits <- lapply(seq_len(nrow(starts)),function(i) stats::optim(starts[i,],profile,
       method="L-BFGS-B",lower=lower,upper=upper,control=control))
-    best_opt <- fits[[which.min(vapply(fits,function(f)f$value,numeric(1)))]]
+    candidates <- which(vapply(fits,function(f)f$convergence==0L && is.finite(f$value),logical(1)))
+    if(!length(candidates)) stop("No UMI starting value converged; inspect the data or optimizer controls.",call.=FALSE)
+    best_opt <- fits[[candidates[which.min(vapply(fits[candidates],function(f)f$value,numeric(1)))]]]
     bounded <- function(p) if(any(p<lower) || any(p>upper)) .Machine$double.xmax/1e100 else profile(p)
     refined <- stats::optim(best_opt$par,bounded,method="Nelder-Mead",
       control=list(maxit=control$maxit,reltol=1e-14))
-    if(is.finite(refined$value) && refined$value<=best_opt$value) best_opt <- refined
+    if(refined$convergence==0L && is.finite(refined$value) && refined$value<=best_opt$value) best_opt <- refined
     best <- profile(best_opt$par,TRUE); convergence <- best_opt$convergence
   }
   boundary <- function(v,b) if(abs(v-b[1])<=1e-6*max(abs(b[1]),1e-12)) "lower" else
