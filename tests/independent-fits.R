@@ -3,7 +3,7 @@ z <- data.frame(n=c(100,200,500,1000,2000,10000))
 z$I_empirical <- 3-.7*log1p(150/z$n)
 f <- scscale_empirical_fit(z,'cell')
 stopifnot(max(abs(predict(f,z)-z$I_empirical))<1e-6, f$metrics$r_squared>1-1e-10)
-stopifnot(max(abs(coef(f)-c(I_infinity=3,C=.7,B=150)))<.01)
+stopifnot(max(abs(coef(f)-c(I_infinity=3,C=.7,A=150)))<.01)
 constant <- z; constant$I_empirical <- 2
 stopifnot(is.na(scscale_empirical_fit(constant,'cell')$metrics$r_squared))
 # Input validation must not silently discard bad measurements.

@@ -1,3 +1,11 @@
+# scScale 0.2.0
+
+- Empirical fits now implement manuscript Equations 2--4 directly: cell and batch have three parameters; UMI has four, including D.
+- Removed the five-parameter effective UMI model, smooth recovery threshold and ceiling cap. Spike-model calculations are unchanged.
+- Breaking API: empirical fits no longer accept d, n_reference or B_bounds. Use A_bounds for the shape search interval. Coefficients use A and C; UMI additionally reports D, and batch A absorbs the former division by n_reference.
+- Fits use C >= 0, A > 0 and (for UMI) D >= 0. Predictions require U + D > 0. Search bounds and boundary diagnostics are retained; no ceiling-identification claim follows from a high R-squared.
+- Tutorial empirical curves and bundled empirical reference results regenerated using the corrected equations.
+
 # scScale 0.1.1
 
 - Support the batch law through the existing `scscale_empirical_fit(axis = "batch")` API; score inputs must already reflect batch-wise centering.

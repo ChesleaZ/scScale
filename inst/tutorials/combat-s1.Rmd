@@ -80,14 +80,14 @@ This comparison uses **the same COMBAT donor and 4,000 cells as Figure S1**, pai
 
 UMI observations reuse the exact S1 binomial thinning seeds and keep all 4,000 cells; ADT is not thinned. Cell-number observations use 250, 500, 1,000, 2,000, 3,000 and 4,000 cells at full RNA depth, with three seeded draws below 4,000 and the full endpoint once. Both modalities are re-centered, re-scaled and decomposed within each cell subsample. 
 
-The **empirical** curves fit the measured information scores independently. The **spike** curves combine the S1 affine component calibration, full-depth RNA–ADT overlap, and MP-based ADT recoverability; no parameters are fitted to these information scores. As in the package spike model, target recoverability is held at its full-depth value. This assumption need not capture changes in empirical ADT subspaces at smaller cell counts. The model comparison is descriptive and in-sample.
+The **empirical** curves fit the measured information scores independently: cell number uses `I_infinity - C * log(1 + A/n)` (three parameters), and UMI uses `I_infinity - C * log(1 + A/(U + D))` (four parameters). The **spike** curves combine the S1 affine component calibration, full-depth RNA–ADT overlap, and MP-based ADT recoverability; no parameters are fitted to these information scores. As in the package spike model, target recoverability is held at its full-depth value. This assumption need not capture changes in empirical ADT subspaces at smaller cell counts. The model comparison is descriptive and in-sample.
 
 ```{r comparison-fit}
 cmp <- combat_s1$scaling
 umi_data <- subset(cmp$observations,axis=="umi")
 cell_data <- subset(cmp$observations,axis=="cell")
-umi <- scscale_empirical_fit(umi_data,axis="umi",d=2000,n_reference=4000,
-  level_col="rho",seed=20261209,n_starts=30,control=list(maxit=10000))
+umi <- scscale_empirical_fit(umi_data,axis="umi",
+  level_col="rho",seed=20261209)
 cell <- scscale_empirical_fit(cell_data,axis="cell")
 
 # Refit the spike components from the bundled sufficient statistics.
